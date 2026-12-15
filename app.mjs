@@ -1,3 +1,5 @@
+import {preferProfile,prepareProfile} from './offline.mjs';
+import {estimate,meterText} from './downloads.mjs';
 import {prepareHeads,headCount} from './heads.mjs';
 import {icon} from './icons.mjs';
 import {View} from './view.mjs';
@@ -42,7 +44,7 @@ function selectModel(value) {
   thresholds[Number(head)]=lab.threshold;
   const previous=model;
   if(previous)previous.then(engine=>engine.dispose?.(),()=>{});
-  head=value;
+  head=value;preferProfile(head);
   try{localStorage.setItem('flow.head',head?'yes':'no')}catch{}
   lab.threshold=thresholds[Number(head)];
   model=null;detect=null;
@@ -304,7 +306,7 @@ function exit(message=''){
 }
 function loadingText(text){
   $('loading').querySelector('p').textContent=text;
-  show('bytes',false);set('byteLabel','');
+  show('bytes',false);set('byteLabel','');set('estimate','');
 }
 let preparing=false;
 window.engineProgress=(name,done,total)=>{
@@ -323,6 +325,7 @@ function problem(userMessage){return Object.assign(new Error(userMessage),{userM
 async function openMedia(kind,file){
   closeMedia();preparing=false;const token=seq;
   source=kind;selectedFile=file;phase='loading';warn();render();
+  if(innerWidth<=960)scrollTo({top:0,behavior:'instant'});
   try{
     if(kind==='camera'){
       if(!navigator.mediaDevices?.getUserMedia)throw problem('当前系统组件无法打开相机，请更新系统浏览器。');
@@ -351,7 +354,21 @@ async function openMedia(kind,file){
     if(token!==seq)return;
     preparing=true;
     loadingText('正在准备本机识别…');
-    if(!model){const pending=head?prepareHeads():prepare();model=pending;pending.catch(()=>{if(model===pending)model=null});}
+    if(!model){
+      loadingText('准备'+(head?'人头':'全身')+'识别');
+      set('byteLabel','检查本机离线文件…');
+      const cached=await prepareProfile(head,state=>{
+        if(seq!==token||state.ready)return;
+        loadingText((state.verifying&&state.done===state.total?'校验':'下载')+(head?'人头':'全身')+'模型和引擎');
+        show('bytes',true);$('bytes').value=state.percent;
+        set('byteLabel',meterText(state));set('estimate',estimate(state));
+      });
+      if(seq!==token)return;
+      loadingText('启动'+(head?'人头':'全身')+'识别');
+      set('byteLabel',cached?'文件已就绪，正在本机初始化':'在线读取原始文件…');
+      const pending=head?prepareHeads():prepare();model=pending;
+      pending.catch(()=>{if(model===pending)model=null});
+    }
     const engine=await model;
     if(token!==seq)return;
     detect=engine;

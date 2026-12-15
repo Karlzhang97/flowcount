@@ -427,3 +427,18 @@ dialog dl{margin:18px 0}
 #duration button.long{letter-spacing:-.045em;font-size:.76rem;flex:1.65}
 #offline:disabled{opacity:.9}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+#offline.newVersion:after{content:'';position:absolute;width:8px;height:8px;right:0;top:5px;border:2px solid white;border-radius:50%;background:#205cf3}
+.package{padding:10px 14px;margin:10px 0;border-radius:13px;background:var(--tint)}
+.package progress{width:100%;height:12px;display:block;accent-color:var(--blue);margin:1px 0 5px}
+.package small{font-size:.8rem;color:var(--text)}
+.package b+b{color:var(--blue)}
+#loading{gap:7px;z-index:3;text-align:center;background:#101e34;padding:4px 10px}
+#loading p{font-weight:600;font-size:1rem;color:white}
+#bytes,.package progress{appearance:none;border:none;background:#8695aa48;overflow:hidden;border-radius:8px}
+#bytes::-webkit-progress-bar,.package progress::-webkit-progress-bar{background:transparent}
+#bytes::-webkit-progress-value{background:#41dfb0;border-radius:8px}
+.package progress::-webkit-progress-value{background:var(--blue);border-radius:8px}
+#byteLabel,#estimate{font-size:.87rem;line-height:1.35;color:#dfebff}
+#estimate{color:#75f5ce}
+#loading small:empty{display:none}
+@media(max-height:640px),(max-width:370px){#loading{gap:5px}#loading .loader{width:22px;height:22px}#byteLabel,#estimate{font-size:.76rem}}

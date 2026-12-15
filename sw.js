@@ -1,6 +1,6 @@
 // Bump the cache version for every release. Keep the previous version until activation.
-const prefix='flowcount-app-'+self.registration.scope+'-';const nameV=prefix+'v3-interval-1';
-const files=["heads.mjs","head-worker.mjs","vision/head.onnx","ort/ort.mjs","ort/ort-wasm-simd-threaded.mjs","ort/ort-wasm-simd-threaded.wasm",'./','app.css','app.mjs','offline.mjs','icons.mjs','dialogs.mjs','view.mjs',
+const prefix='flowcount-app-'+self.registration.scope+'-';const nameV=prefix+'v4-pack-1';
+const entries=["asset-index.mjs","downloads.mjs","heads.mjs","head-worker.mjs","vision/head.onnx","ort/ort.mjs","ort/ort-wasm-simd-threaded.mjs","ort/ort-wasm-simd-threaded.wasm",'./','app.css','app.mjs','offline.mjs','icons.mjs','dialogs.mjs','view.mjs',
   'intervals.mjs','tracker.mjs','records.mjs','detector.mjs','inference.js','logo.svg','hall.webp',
   'icon.png','icon192.png','manifest.webmanifest','vision/vision_bundle.mjs',
   'vision/vision_wasm_internal.js','vision/vision_wasm_internal.wasm','vision/efficientdet.tflite'];
@@ -9,48 +9,45 @@ const hashes={"vision/head.onnx":"8dffb3ac35dbad63bb6eabb574baab29b46ab2af7c526d
   'vision/efficientdet.tflite':'40338edf5ec70d43e318b0a716a84d4564cd1802759a7a07170c7e43796dbf58'
 };
 const url=file=>new URL(file,self.registration.scope).href;
+const files=entries.filter(f=>!hashes[f]);
 const allowed=new Set(files.map(url));
-async function validBinary(file,response){
-  if(!response||response.status!==200||(response.headers.get('content-type')||'').includes('html'))return false;
-  const hash=await crypto.subtle.digest('SHA-256',await response.clone().arrayBuffer());
-  return Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('')===hashes[file];
-}
-async function download(cache,file,previous){
-  // Reuse only byte-verified binaries from this app. Always fetch the new UI.
-  if(previous&&hashes[file]){
-    try{
-      const local=await previous.match(url(file),{ignoreVary:true});
-      if(await validBinary(file,local)){await cache.put(url(file),local);return}
-    }catch{}
-  }
+const binaries=new Set(Object.keys(hashes).map(url));
+const store='flowcount-files-'+self.registration.scope+'-v1';
+async function shellFile(cache,file){
   const response=await fetch(url(file),{cache:'no-store',credentials:'same-origin',redirect:'error'});
   if(response.status!==200)throw Error(file);
   const type=response.headers.get('content-type')||'';
   if(file==='./'){
-    if(!(await response.clone().text()).includes('src="offline.mjs"'))throw Error('Login required');
+    if(!(await response.clone().text()).includes('src="offline.mjs"'))throw Error('Invalid app shell');
   }else if(type.includes('html'))throw Error(file);
-  if(hashes[file]&&!await validBinary(file,response))throw Error(file);
   await cache.put(url(file),response);
 }
+// A slow model download must not block shell activation or manual counting.
 async function prepare(){
-  let completed=0;
-  const oldName=(await caches.keys()).find(key=>key.startsWith(prefix)&&key!==nameV);
-  const previous=oldName?await caches.open(oldName):null;
-  const report=async file=>{
-    await download(cache,file,previous);
-    completed++;
-    const percent=Math.min(99,Math.floor(100*completed/files.length));
-    for(const c of await self.clients.matchAll({includeUncontrolled:true,type:'window'})){
-      if(c.url.startsWith(self.registration.scope))c.postMessage({type:'flow-install',percent});
-    }
-  };
   const cache=await caches.open(nameV);
-  for(let i=0;i<files.length;i+=4){
-    await Promise.all(files.slice(i,i+4).map(report));
+  const queue=files.slice();
+  async function run(){while(queue.length)await shellFile(cache,queue.shift())}
+  await Promise.all(Array.from({length:5},run));
+}
+async function migrate(){
+  const previous=(await caches.keys()).filter(k=>k.startsWith(prefix)&&k!==nameV);
+  if(!previous.length)return;
+  const storage=await caches.open(store);
+  for(const key of previous){
+    const old=await caches.open(key);
+    for(const [file,hash] of Object.entries(hashes)){
+      if(await storage.match(url(file)))continue;
+      const res=await old.match(url(file),{ignoreVary:true});
+      if(!res)continue;
+      const bytes=await crypto.subtle.digest('SHA-256',await res.clone().arrayBuffer());
+      const hex=Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,'0')).join('');
+      if(hex===hash)await storage.put(url(file),res);
+    }
   }
 }
 self.addEventListener('install',event=>event.waitUntil(prepare()));
 self.addEventListener('activate',event=>event.waitUntil((async()=>{
+  await migrate().catch(()=>{});
   await self.clients.claim();
   for(const key of await caches.keys()){
     if(key.startsWith(prefix)&&key!==nameV)await caches.delete(key);
@@ -60,9 +57,9 @@ self.addEventListener('fetch',event=>{
   const req=event.request;
   if(req.method!=='GET')return;
   const key=req.url===url('index.html')?url('./'):req.url;
-  if(!allowed.has(key))return;
+  if(!allowed.has(key)&&!binaries.has(key))return;
   event.respondWith((async()=>{
-    const cache=await caches.open(nameV);
+    const cache=await caches.open(binaries.has(key)?store:nameV);
     return await cache.match(key,{ignoreVary:true})||fetch(req);
   })());
 });
