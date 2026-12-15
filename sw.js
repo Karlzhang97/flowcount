@@ -1,5 +1,5 @@
 // Bump the cache version for every release. Keep the previous version until activation.
-const prefix='flowcount-app-'+self.registration.scope+'-';const nameV=prefix+'v4-pack-1';
+const prefix='flowcount-app-'+self.registration.scope+'-';const nameV=prefix+'v4-pack-2';
 const entries=["asset-index.mjs","downloads.mjs","heads.mjs","head-worker.mjs","vision/head.onnx","ort/ort.mjs","ort/ort-wasm-simd-threaded.mjs","ort/ort-wasm-simd-threaded.wasm",'./','app.css','app.mjs','offline.mjs','icons.mjs','dialogs.mjs','view.mjs',
   'intervals.mjs','tracker.mjs','records.mjs','detector.mjs','inference.js','logo.svg','hall.webp',
   'icon.png','icon192.png','manifest.webmanifest','vision/vision_bundle.mjs',

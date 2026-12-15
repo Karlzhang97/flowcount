@@ -5,7 +5,7 @@ const $=id=>document.getElementById(id);
 const button=$('offline');
 const sw=navigator.serviceWorker;
 const standalone=()=>navigator.standalone||matchMedia('(display-mode: standalone)').matches;
-let promptInstall,checking,updateReady=false,shellReady=false,selected='body';
+let promptInstall,checking,updateReady=false,shellReady=false,early=false,selected='body';
 try{if(localStorage.getItem('flow.head')==='yes')selected='head'}catch{}
 prefer(selected);
 const labels={loading:'准备离线',ready:'离线就绪',error:'离线未就绪'};
@@ -17,10 +17,10 @@ function state(value){
   if(changed&&$('modal').open&&$('offlineStatus'))instructions();
 }
 function display(){
-  if(!shellReady)return;
+  if(!shellReady&&!early)return;
   const all=status();
-  state(all.ready?'ready':all.error?'error':'loading');
-  if(!all.ready&&!all.error)button.textContent='离线 '+all.percent+'%';
+  state(all.ready&&shellReady?'ready':all.error?'error':'loading');
+  if(!all.error&&(!all.ready||!shellReady))button.textContent='离线 '+Math.min(99,all.percent)+'%';
   if(!$('modal').open||!$('modelProgress'))return;
   for(const profile of ['body','head']){
     const s=status(profile);
@@ -37,12 +37,12 @@ function instructions(){
     '请用系统浏览器，检查网络与可用空间。准备完成前不要依赖离线启动。';
   const rows=['body','head'].map(p=>'<div class="package"><div class="topline"><b>'+title(p)+'</b><b id="percent-'+p+'"></b></div><progress id="bar-'+p+'" aria-label="'+title(p)+'下载进度" max="100" value="0"></progress><small id="estimate-'+p+'"></small></div>').join('');
   show('离线使用',(updateReady?'<p class="delta">新版已准备好。结束采样后，关闭所有本应用窗口，再打开即可更新。无需清除网站数据。</p>':'')+
-    '<h3 id="offlineStatus">'+labels[phase]+'</h3>'+(shellReady?'<div id="modelProgress">'+rows+'<p id="installDetails"></p></div>':'')+'<p>'+tip+'</p>'+
+    '<h3 id="offlineStatus">'+labels[phase]+'</h3>'+(shellReady||early?'<div id="modelProgress">'+rows+'<p id="installDetails"></p></div>':'')+'<p>'+tip+'</p>'+
     (standalone()?'':'<h3>安装到手机桌面</h3><p>iPhone 请用 Safari，点分享，选择「添加到主屏幕」。安卓请用 Chrome，打开菜单，选择「安装应用」或「添加到主屏幕」。</p><p>安装后请联网从桌面图标打开一次，在那里确认「离线就绪」。</p>')+
     '<p>清理网站数据可能移除模型和记录，重要数据请先导出。</p>'+
     (promptInstall&&!standalone()?'<button id="installNow" class="primary">安装到桌面</button>':'')+
     (phase!=='loading'?'<button id="verify" class="outline">'+(phase==='ready'?'重新检查':'重试离线准备')+'</button>':''));
-  if(shellReady)display();
+  if(shellReady||early)display();
   const install=$('installNow');
   if(install)install.onclick=async()=>{const p=promptInstall;promptInstall=null;await p.prompt();install.hidden=true};
   const verify=$('verify');
@@ -65,6 +65,13 @@ async function init(repair){
   state('loading');
   try{
     if(!sw||!window.isSecureContext)throw Error('Unsupported');
+    // On the first visit only, download while the browser installs the shell.
+    // Let upgrades migrate their verified copies before requesting any parts.
+    const warm=!sw.controller&&window.caches?caches.keys().then(async keys=>{
+      const prefix='flowcount-app-'+new URL('./',import.meta.url).href+'-';
+      if(keys.some(k=>k.startsWith(prefix)))return false;
+      early=true;await restore();return true;
+    }).catch(()=>false):null;
     const reg=sw.controller?await sw.getRegistration('./'):await sw.register('./sw.js',{scope:'./',updateViaCache:'none'});
     if(!sw.controller){
       const worker=reg.installing||reg.waiting||reg.active;
@@ -94,11 +101,11 @@ async function init(repair){
     reg.onupdatefound=watch;watch();
     if(repair&&navigator.onLine)reg.update().catch(()=>{});
     if(!await verify(sw.controller,repair))throw Error('Incomplete shell');
-    await restore();
-    shellReady=true;
+    if(!await warm)await restore();
+    early=false;shellReady=true;
     display();
     if($('modal').open&&$('offlineStatus'))instructions();
-  }catch(e){shellReady=false;state('error');console.warn('Offline preparation unavailable',e)}
+  }catch(e){shellReady=early=false;state('error');console.warn('Offline preparation unavailable',e)}
 }
 function check(repair=false){
   if(!checking)checking=init(repair).finally(()=>{checking=null});
@@ -111,7 +118,11 @@ export function preferProfile(head){
 export async function prepareProfile(head,show){
   const profile=head?'head':'body';
   preferProfile(head);
-  if(checking)await checking;
+  if(checking){
+    const stop=subscribe(()=>{if(early&&!status(profile).ready)show(status(profile))});
+    if(early)show(status(profile));
+    await checking;stop();
+  }
   if(!shellReady)return false; // Browsers without persistent storage can use the original files.
   if(status(profile).error)await restore();
   try{

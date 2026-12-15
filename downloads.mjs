@@ -75,15 +75,49 @@ async function hash(bytes){
   const data=await crypto.subtle.digest('SHA-256',bytes);
   return Array.from(new Uint8Array(data),v=>v.toString(16).padStart(2,'0')).join('');
 }
+// Use the same hash-pinned public files from this project's own GitHub repo.
+// Independent hosts get real chunks, avoiding duplicate bandwidth for a speed test.
+const mirror=root.href==='https://karlzhang97.github.io/flowcount/'&&compressed
+  ?'https://raw.githubusercontent.com/Karlzhang97/flowcount/936f00eadfab423bb413f1d11ae60a470e99c31d/':'';
+const links=[{speed:0,started:0,blocked:0},{speed:0,started:0,blocked:0}];
+function chooseLink(part){
+  if(!mirror)return 0;
+  if(part.force!=null){const next=part.force;part.force=null;return next}
+  const [a,b]=links;
+  if(a.blocked>clock()||b.blocked>clock())return a.blocked>b.blocked?1:0;
+  if(a.started+b.started<4)return a.started<=b.started?0:1;
+  return b.speed>a.speed?1:0;
+}
+function observeLink(index,size,elapsed){
+  if(size<32768)return;
+  const speed=1000*size/Math.max(100,elapsed);
+  const link=links[index];
+  link.speed=link.speed ? .75*link.speed+.25*speed:speed;
+  link.blocked=0;
+}
+function checkSlowPart(p,index,started){
+  if(!mirror||p.switched||p.attempts||p.preempt||p.loaded>p.size*.35)return;
+  const elapsed=clock()-started;
+  const speed=p.loaded*1000/Math.max(1,elapsed);
+  const other=links[1-index].speed;
+  if(elapsed>5000&&other>Math.max(40000,3*speed)){
+    p.switched=true;p.force=1-index;
+    links[index].blocked=clock()+45000;
+    p.abort.abort();
+  }
+}
 async function readPart(p,profile){
   const controller=p.abort=new AbortController();
+  const index=chooseLink(p),started=clock();
+  links[index].started++;
+  const watchdog=mirror?setInterval(()=>checkSlowPart(p,index,started),1600):null;
   let timer;
   const reset=()=>{clearTimeout(timer);timer=setTimeout(()=>controller.abort(),75000)};
   reset();
   p.loaded=0;
   try{
     const path=p.attempts&&compressed?p.path+'?retry='+p.attempts:p.path;
-    const response=await fetch(url(path),{signal:controller.signal,cache:'no-store',credentials:'same-origin'});
+    const response=await fetch(index?mirror+path:url(path),{signal:controller.signal,cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer'});
     if(!response.ok)throw Error('HTTP '+response.status);
     const buf=new Uint8Array(p.size);
     const reader=response.body.getReader();
@@ -91,13 +125,20 @@ async function readPart(p,profile){
       const {value,done}=await reader.read();
       if(done)break;
       reset();buf.set(value,p.loaded);
+      if(mirror)observeLink(index,p.loaded+value.byteLength,clock()-started);
       p.loaded+=value.byteLength;sample(profile,value.byteLength);publish();
     }
     if(p.loaded!==p.size||await hash(buf)!==p.hash)throw Error('Invalid package');
     const type=p.path.endsWith('.wasm')?'application/wasm':'application/octet-stream';
     await store.put(url(p.path),new Response(buf,{headers:{'Content-Type':type,'Content-Length':String(p.size)}}));
     p.saved=true;
-  }finally{clearTimeout(timer);p.abort=null}
+  }catch(e){
+    if(mirror&&!p.preempt&&e.name!=='QuotaExceededError'){
+      p.force=1-index;
+      links[index].blocked=clock()+45000;
+    }
+    throw e;
+  }finally{clearInterval(watchdog);clearTimeout(timer);p.abort=null}
 }
 async function transfer(task,p){
   running++;p.fetching=true;p.preempt=false;
