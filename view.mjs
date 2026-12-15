@@ -3,6 +3,7 @@ const canvas=$('overlay'),frame=$('frame'),screen=$('screen'),ctx=canvas.getCont
 const stillBoxes = [
  [181,410,173,547],[372,167,149,345],[600,237,147,378],[860,305,211,541],[1311,280,175,495]
 ].map(([x,y,w,h])=>({x:x/1586,y:y/992,w:w/1586,h:h/992}));
+const sampleHeads=[[1359,285,59,68],[232,415,75,81],[979,135,31,33],[427,172,39,54],[930,313,74,76],[655,241,46,56],[1101,119,25,31],[607,80,22,26],[1174,56,22,22],[848,62,23,29],[978,49,20,22],[877,21,18,19],[749,120,18,20],[86,89,18,20]].map(([x,y,w,h])=>({x:x/1586,y:y/992,w:w/1586,h:h/992}));
 const defaults=mode=>mode==='line'?{a:{x:.085,y:.605},b:{x:.915,y:.605}}:{a:{x:.14,y:.29},b:{x:.86,y:.85}};
 const clamp=(n,min=0,max=1)=>Math.max(min,Math.min(max,n));
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
@@ -38,7 +39,7 @@ export class View {
     const cover=this.example&&!document.body.classList.contains('zoom');
     this.w=cover?w:Math.min(w,h*ratio);this.h=cover?h:this.w/ratio;
     const imageWidth=Math.max(this.w,this.h*ratio),imageHeight=imageWidth/ratio;
-    this.samples=stillBoxes.map(t=>({
+    this.samples=(this.head?sampleHeads:stillBoxes).map(t=>({head:this.head,
       x:.5+(t.x-.5)*imageWidth/this.w, y:.5+(t.y-.5)*imageHeight/this.h,
       w:t.w*imageWidth/this.w, h:t.h*imageHeight/this.h
     }));
@@ -101,9 +102,10 @@ export class View {
       ctx.fillStyle='rgba(33,255,200,.06)';ctx.fillRect(a.x,a.y,b.x-a.x,b.y-a.y);
     }
     if(this.boxes)for(const t of this.example?this.samples:this.tracks){
-      const active=line||inside({x:t.x+t.w/2,y:t.y+t.h*.94},this.zone);
+      const active=line||inside({x:t.x+t.w/2,y:t.y+t.h*(t.head?.5:.94)},this.zone);
       const x=t.x*w,y=t.y*h,bw=t.w*w,bh=t.h*h;
       const r=Math.min(small?7:13,bw*.27,bh*.27);
+      if(t.head&&this.tracks.length>30){ctx.beginPath();ctx.arc(x+bw/2,y+bh/2,Math.max(1.7,Math.min(4,bw/3)),0,Math.PI*2);ctx.fillStyle=active?'#42ffd6':'#bfcee3';ctx.fill();ctx.strokeStyle='#152d5799';ctx.lineWidth=.8;ctx.stroke();continue}
       ctx.save();
       ctx.strokeStyle=active?'#59ecff':'#d4e3ef';ctx.lineWidth=1;
       ctx.globalAlpha=active?.78:.52;ctx.strokeRect(x,y,bw,bh);
@@ -115,7 +117,19 @@ export class View {
       }
       ctx.stroke();
       if(!this.example){
-        ctx.beginPath();ctx.arc(x+bw/2,y+bh*.94,small?2.5:4,0,Math.PI*2);
+        if(t.id&&this.lab?.ids&&(!t.head||this.tracks.length<25)){
+          const tag='#'+t.id;
+          ctx.font='bold 13px system-ui';ctx.fillStyle='#082739ed';
+          const top=Math.max(0,y-19);
+          ctx.fillRect(x,top,ctx.measureText(tag).width+10,19);
+          ctx.fillStyle='#85f6ff';ctx.fillText(tag,x+5,top+14);
+        }
+        if(t.id&&this.lab?.trails&&(!t.head||this.tracks.length<25)){
+          ctx.beginPath();
+          for(const p of this.paths.get(t.id)||[])ctx.lineTo(p.x*w,p.y*h);
+          ctx.strokeStyle='#ffee80';ctx.lineWidth=2;ctx.stroke();
+        }
+        ctx.beginPath();ctx.arc(x+bw/2,y+bh*(t.head?.5:.94),small?2.5:4,0,Math.PI*2);
         ctx.fillStyle=active?'#54efff':'white';ctx.fill();
       }
       ctx.restore();

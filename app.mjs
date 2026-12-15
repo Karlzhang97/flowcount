@@ -1,7 +1,9 @@
+import {prepareHeads,headCount} from './heads.mjs';
 import {icon} from './icons.mjs';
 import {View} from './view.mjs';
 import {PeopleTracker} from './tracker.mjs';
 import {prepare} from './detector.mjs';
+import {show as dialog} from './dialogs.mjs';
 import {formatTime} from './records.mjs';
 import {toast,records,customDuration,details,directions,sources,report} from './dialogs.mjs';
 
@@ -17,6 +19,49 @@ let phase='idle',source='',stream=null,fileURL='',facing='environment',model,det
 let seq=0,revision=0,busy=false,lastScan=0,lastMedia=-1,lastSeen=0,wake;
 let data=blank(),tracker,session,events=[],undo=[],showBoxes=true;
 const view=new View(()=>{if(!active())resetPreview()});
+const lab={threshold:17,ids:true,trails:true,perf:true};
+view.lab=lab;
+let head=false;
+try{head=localStorage.getItem('flow.head')==='yes'}catch{}
+const thresholds=[17,30];
+lab.threshold=thresholds[Number(head)];
+function renderProfile(){
+  view.head=head;
+  show('profileGroup',source!=='manual');
+  choice('profile',head?'head':'body');
+  for(const b of $('profile').children)b.disabled=phase!=='idle';
+  const tip=head?(area()?'四分区精扫 · 按头部中心统计，处理较慢。':'按头部中心过线。建议架高手机，斜向下拍。'):'适合能看到脚部的通道。遮挡多时选人头。';
+  set('modelTip',phase==='idle'?tip:'关闭预览后可切换模型。');
+  if(head&&source!=='manual'&&phase==='ready')$('status').lastElementChild.textContent=area()?'人头 · 四分区':'人头 · 过线';
+}
+$('profile').onclick=e=>{
+  const button=e.target.closest('button');
+  if(!button||phase!=='idle')return;
+  const value=button.value==='head';
+  if(value===head)return;
+  thresholds[Number(head)]=lab.threshold;
+  detect?.dispose?.();
+  head=value;
+  try{localStorage.setItem('flow.head',head?'yes':'no')}catch{}
+  lab.threshold=thresholds[Number(head)];
+  model=null;detect=null;
+  configure();
+};
+
+view.paths=new Map();
+let lastFrame=0,flashTimeout;
+$('tune').onclick=()=>{
+  dialog('识别设置','<h3>识别灵敏度 <span id="sense"></span></h3><input aria-label="识别灵敏度" id="sensitivity" type="range" min="40" max="90" value="'+(100-lab.threshold)+'"><p>越高越容易识别远处行人，也可能误检。默认全身 83，人头 70。</p>'+
+    [['ids','显示临时编号'],['trails','显示行走轨迹'],['perf','显示处理帧率和耗时']].map(([key,title])=>'<label class="switch">'+title+'<input type="checkbox" id="option-'+key+'" '+(lab[key]?'checked':'')+'></label>').join('')+
+    '<p>编号与轨迹仅在采样期间显示，结束后清除。结束时可以填写人工计数作对比。</p><button class="primary" id="applyLab">应用设置</button>');
+  $('sensitivity').oninput=()=>set('sense',$('sensitivity').value);
+  $('sensitivity').oninput();
+  $('applyLab').onclick=()=>{
+    lab.threshold=100-Number($('sensitivity').value);
+    for(const k of ['ids','trails','perf'])lab[k]=$('option-'+k).checked;
+    $('modal').close();resetPreview();render();
+  };
+};
 const active=()=>phase==='running'||phase==='paused';
 const auto=()=>source==='file'||source==='camera';
 const area=()=>opt.mode==='area';
@@ -46,7 +91,7 @@ function configure(){
   show('directions',!area());
   $('mode').lastElementChild.disabled=source==='manual';
   show('reverse',source!=='manual');
-  set('modeText',area()?'按脚点统计框内人数，记录平均人数和峰值。':source==='manual'?'按通行方向点按按钮，每次计一人。':'行人穿过计数线时计数，往返各计一次。');
+  set('modeText',head&&source!=='manual'?(area()?'按头部中心统计框内人数。':'头部中心通过计数线时计数。'):area()?'按脚点统计框内人数，记录平均人数和峰值。':source==='manual'?'按通行方向点按按钮，每次计一人。':'行人穿过计数线时计数，往返各计一次。');
   set('mainLabel',area()?'当前人数':opt.direction==='both'?'累计人次':opt.direction==='in'?'累计进入':'累计离开');
   set('inLabel',area()?'峰值人数':'进入');set('outLabel',area()?'平均人数':'离开');
   const icons=document.querySelectorAll('.meter .ico');
@@ -87,14 +132,17 @@ function hint(){
   const compact=innerWidth<=640;
   if(source==='manual')return '误点时可撤销上一次计数';
   if(phase==='loading')return '正在准备本机识别，请稍候';
+  if(phase==='ready'&&head)return area()?'拖动框选范围，按头部中心统计':'请在头部经过的位置划线';
   if(phase==='paused')return '采样已暂停，继续后恢复计数';
-  if(phase==='running')return source==='file'?'按视频时间采样，处理速度取决于设备性能':'请固定机位，并保持页面在前台';
+  if(phase==='running')return source==='file'?'按视频时间采样，处理速度取决于设备性能':'请固定机位，并保持应用在前台';
   return area()?'拖动四角调整范围，拖动框内移动区域':compact?'拖动端点调整，或重新划线':'拖动端点调整计数线，也可在画面上重新划线';
 }
 window.addEventListener('resize',()=>set('hint',hint()));
 function button(id,name,text){label(id,name,text);$(id).disabled=false}
 function render(){
   const manual=source==='manual',loading=phase==='loading',running=phase==='running',live=auto()&&!loading;
+  show('perf',false);show('flash',false);
+  $('tune').disabled=loading;
   document.body.classList.toggle('active',active());
   document.body.classList.toggle('live',live);
   view.example=!live;view.editable=!active()&&!loading&&!manual;
@@ -109,7 +157,7 @@ function render(){
   set('hint',hint());
   $('status').dataset.state=phase;
   $('status').lastElementChild.textContent=loading?'准备中':running?'采样中':phase==='paused'?'已暂停':phase==='ready'?(source==='camera'?'实时预览':'视频预览'):sourceName();
-  show('options',!active());show('session',active());
+  renderProfile();show('options',!active());show('session',active());
   $('options').inert=loading;
   $('history').disabled=active();$('phone').disabled=active();$('help').disabled=running;
   $('secondary').className=active()?'danger':'outline';
@@ -133,12 +181,13 @@ function render(){
   if(active()){
     button('primary',running?'Pause':'Play',running?'暂停采样':'继续采样');
     button('secondary','Square','结束采样');
-    set('phase',running?'正在采样':'采样已暂停');
+    set('phase',(running?'正在采样':'采样已暂停')+(session.place?' · '+session.place:''));
     $('info').innerHTML=details([['采样点位',session.place||'未命名点位'],['采样来源',sourceName()],['计数方式',area()?'区域计数':directions[opt.direction]+'过线'],['计时方式',down()?formatTime(opt.target)+' 倒计时':'正计时']]);
     set('activityTitle',area()?'最近人数变化':'最近通行');
     drawEvents();
   }
   view.resize();
+
 }
 function meters(s){
   const clock=formatTime(down()?Math.ceil(opt.target-s):s);
@@ -160,6 +209,11 @@ function changed(old,s){
     const ins=data.forward-old.forward,outs=data.backward-old.backward;
     if(ins&&opt.direction!=='out')event(s,'进入 +'+ins);
     if(outs&&opt.direction!=='in')event(s,'离开 +'+outs);
+    const plus=(opt.direction==='out'?0:ins)+(opt.direction==='in'?0:outs);
+    if(auto()&&plus){
+      set('flash',(ins&&outs&&opt.direction==='both'?'通过':ins&&opt.direction!=='out'?'进入':'离开')+' +'+plus);
+      show('flash',true);clearTimeout(flashTimeout);flashTimeout=setTimeout(()=>show('flash',false),700);
+    }
   }
   meters(s);
 }
@@ -169,7 +223,7 @@ function press(key){
   const before={...data};data[key]++;undo.push(key);
   $('undo').disabled=false;
   changed(before,s);
-  navigator.vibrate?.(24);
+
 }
 $('plusIn').onclick=()=>press('forward');
 $('plusOut').onclick=()=>press('backward');
@@ -187,19 +241,32 @@ function closeMedia(){
 function exit(message=''){
   zoom(false);closeMedia();undo=[];configure();warn(message);
 }
-function loadingText(text){$('loading').querySelector('p').textContent=text}
+function loadingText(text){
+  $('loading').querySelector('p').textContent=text;
+  show('bytes',false);set('byteLabel','');
+}
+let preparing=false;
+window.engineProgress=(name,done,total)=>{
+  if(!preparing||phase!=='loading')return;
+  loadingText(name);
+  if(total){
+    const pct=Math.floor(100*done/total);
+    $('bytes').value=pct;show('bytes',true);
+    set('byteLabel',pct+'%  ·  '+(done/1e6).toFixed(1)+' / '+(total/1e6).toFixed(1)+' MB');
+  }else set('byteLabel','本机处理，无需联网');
+};
 function friendly(e){
-  return ({NotAllowedError:'未获相机权限，请在浏览器的网站设置中允许摄像头，或改用导入视频、手动计数。',NotFoundError:'没有找到摄像头。可改用本地视频或手动计数。',NotReadableError:'摄像头可能被占用，请关闭其他相机应用后重试。',SecurityError:'请用系统浏览器打开 HTTPS 链接并允许相机权限。'})[e.name]||e.userMessage||'无法准备识别，请检查网络或更新浏览器，也可改用手动计数。';
+  return ({NotAllowedError:'请在浏览器的网站权限中允许使用相机，或改用手动计数。',NotFoundError:'没有找到摄像头。可改用本地视频或手动计数。',NotReadableError:'摄像头可能被占用，请关闭其他相机应用后重试。',SecurityError:'系统禁止调用摄像头，请检查相机权限。'})[e.name]||e.userMessage||'无法启动识别，请更新 系统浏览器 后重试，或改用手动计数。';
 }
 function problem(userMessage){return Object.assign(new Error(userMessage),{userMessage})}
 async function openMedia(kind,file){
-  closeMedia();const token=seq;
+  closeMedia();preparing=false;const token=seq;
   source=kind;phase='loading';warn();render();
   try{
     if(kind==='camera'){
-      if(!navigator.mediaDevices?.getUserMedia)throw problem('请在 Safari 或 Chrome 中用 HTTPS 打开，也可导入视频或手动计数。');
+      if(!navigator.mediaDevices?.getUserMedia)throw problem('当前系统组件无法打开相机，请更新 系统浏览器。');
       loadingText('请允许使用摄像头');
-      const capture=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:facing},width:{ideal:1280},height:{ideal:720},frameRate:{ideal:24}}});
+      const capture=await getCamera();
       if(token!==seq){capture.getTracks().forEach(t=>t.stop());return}
       stream=capture;
       capture.getVideoTracks()[0].onended=()=>{if(token===seq)lost('摄像头已断开')};
@@ -213,7 +280,7 @@ async function openMedia(kind,file){
         const timeout=setTimeout(()=>fail(),20000);
         const clean=()=>{clearTimeout(timeout);video.removeEventListener('loadeddata',ok);video.removeEventListener('error',fail)};
         const ok=()=>{clean();resolve()};
-        const fail=()=>{clean();reject(problem('无法读取视频，请换用浏览器支持的 MP4 或 WebM 文件。'))};
+        const fail=()=>{clean();reject(problem('无法读取视频，请换用手机支持的 MP4 或 WebM 文件。'))};
         video.addEventListener('loadeddata',ok);video.addEventListener('error',fail);
       });
       video.src=fileURL=URL.createObjectURL(file);
@@ -221,10 +288,12 @@ async function openMedia(kind,file){
       if(!Number.isFinite(video.duration)||video.duration<=0)throw problem('无法获取视频时长，请换用带有时长信息的 MP4 文件。');
     }
     if(token!==seq)return;
-    loadingText('正在加载本机识别模型…');
-    if(!model)model=prepare().catch(e=>{model=null;throw e});
+    preparing=true;
+    loadingText('正在准备本机识别…');
+    if(!model)model=(head?prepareHeads():prepare()).catch(e=>{model=null;throw e});
     detect=await model;
     if(token!==seq)return;
+    preparing=false;
     phase='ready';configure();lastSeen=performance.now();
     if(innerWidth<=900)scrollTo({top:0,behavior:'instant'});
   }catch(e){if(token===seq){console.warn(e);exit(friendly(e))}}
@@ -247,8 +316,22 @@ $('primary').onclick=()=>{
   else if(phase==='running')pause();
   else if(phase==='paused')resume();
 };
-$('secondary').onclick=()=>active()?finish('手动结束'):exit();
+$('secondary').onclick=()=>{
+  if(!active())return exit();
+  const resumeAfter=phase==='running';
+  if(resumeAfter)pause('已暂停，等待确认。');
+  if(!active())return;
+  dialog('结束并保存本轮？','<p>已采样 '+formatTime(elapsed())+'，'+(area()?'峰值 '+data.peak+' 人':'累计 '+count()+' 人次')+'。</p><button class="primary" id="saveRound">结束并保存</button><button class="outline" id="keepRound">'+(resumeAfter?'继续采样':'保持暂停')+'</button>');
+  let save=false;
+  $('modal').addEventListener('close',()=>{
+    if(!active())return;
+    if(save)finish('手动结束');else if(resumeAfter&&!document.hidden)resume();
+  },{once:true});
+  $('saveRound').onclick=()=>{save=true;$('modal').close()};
+  $('keepRound').onclick=()=>$('modal').close();
+};
 async function keepAwake(){
+  
   try{
     const lock=await navigator.wakeLock?.request('screen');
     if(phase==='running'&&!wake)wake=lock;else await lock?.release();
@@ -274,20 +357,20 @@ function tick(){
 function start(){
   warn();revision++;undo=[];events=[];data=blank();
   tracker=new PeopleTracker(view.config);
-  session={started:Date.now(),place:$('place').value.trim(),held:0,since:performance.now(),last:0,sum:0,videoTime:0};
+  session={started:Date.now(),place:$('place').value.trim(),held:0,since:performance.now(),last:0,sum:0,videoTime:0,frames:0,cost:0,wall:0};
   if(source==='file')video.currentTime=0;
   phase='paused';resume();
   if(innerWidth<=900)scrollTo({top:0,behavior:'instant'});
 }
 function resume(){
-  if(document.hidden)return;
+  if(document.hidden || (source==='camera'&&!stream))return;
   phase='running';revision++;lastMedia=-1;
   if(auto()){
-    tracker.clearTracks();view.tracks=[];
-    if(source==='camera')video.play().catch(()=>{if(phase==='running')pause('播放被中断，请点击继续采样。')});
+    tracker.clearTracks();view.tracks=[];view.paths.clear();lastFrame=0;
+    if(source==='camera'&&stream)video.play().catch(()=>{if(phase==='running')pause('播放被中断，请点击继续采样。')});
   }
   session.since=performance.now();lastSeen=performance.now();
-  set('note',source==='file'?'按视频时间逐帧采样，视频结束时自动结算。':source==='camera'?'保持手机固定，并让行人的脚部清晰入镜。':'每通过一人，点按对应方向。');
+  set('note',source==='file'?'按视频时间逐帧采样，视频结束时自动结算。':source==='camera'?(head?'固定机位，确保头部清晰可见。':'保持手机固定，并让行人的脚部清晰入镜。'):'每通过一人，点按对应方向。');
   render();keepAwake();tick();
 }
 function pause(reason='暂停期间不计时、不计数。'){
@@ -304,11 +387,19 @@ function finish(reason){
   integrate(s);meters(s);
   const row={id:crypto.randomUUID?.()||Date.now()+'-'+Math.random(),started:session.started,place:session.place,
     source,...opt,seconds:Math.round(s*1000)/1000,total:area()?data.total:count(),forward:opt.direction==='out'?0:data.forward,backward:opt.direction==='in'?0:data.backward,current:data.current,peak:data.peak,average:average(s),reason};
+  if(auto()){
+    row.head=head;row.sensitivity=100-lab.threshold;
+    row.fps=session.wall?+(session.frames*1000/session.wall).toFixed(1):0;
+    row.ms=session.frames?Math.round(session.cost/session.frames):0;
+    row.zone=[view.zone.a,view.zone.b].map(p=>[p.x,p.y].map(n=>n.toFixed(3)).join(',')).join(' / ');
+    
+  }
+  view.paths.clear();
   const saved=records.add(row);
   phase='idle';release();zoom(false);closeMedia();warn();
   session=null;render();report(row,false,saved);
-  $('modal').addEventListener('close',()=>{resetPreview();configure()},{once:true});
-  navigator.vibrate?.([90,50,90]);
+  $('modal').addEventListener('close',()=>{configure()},{once:true});
+
 }
 video.addEventListener('error',()=>{if(auto()&&(active()||phase==='ready'))lost('视频读取中断')});
 video.addEventListener('resize',()=>{
@@ -322,7 +413,7 @@ document.addEventListener('visibilitychange',()=>{
 });
 window.addEventListener('pagehide',()=>{if(active())finish('页面关闭');else if(source)exit()});
 setInterval(()=>{
-  if(phase==='running'&&auto()&&performance.now()-lastSeen>4000){
+  if(phase==='running'&&auto()&&performance.now()-lastSeen>(head&&area()?15000:4000)){
     pause('视频或识别已停顿，请检查画面再继续。');
   }
   tick();
@@ -337,14 +428,28 @@ async function scan(now){
   const check=revision;
   busy=true;lastScan=now;lastMedia=mediaTime;
   try{
-    const detections=await detect(video);
+    const before=performance.now();
+    const detections=(await detect(video,head&&area())).filter(b=>b.score>=lab.threshold/100);
     if(check!==revision)return;
     lastSeen=performance.now();
     if(phase==='running'){
       const s=tick();if(phase!=='running')return;
+      session.frames++;session.cost+=lastSeen-before;
+      session.wall+=lastSeen-(lastFrame||session.since);lastFrame=lastSeen;
+      if(head&&source==='camera'&&!area()&&session.frames>=4){set('note',session.frames*1000/session.wall<3?'处理低于 3 帧/秒，快速过线可能漏计。可先录像，再导入采样。':'固定机位，确保头部清晰可见。')}
+      if(head&&area()&&source==='camera')set('note','四分区精扫较慢，画面标记会延迟。请固定机位。');
+      if(lab.perf){
+        set('perf',(session.frames*1000/Math.max(1,session.wall)).toFixed(1)+' 帧/秒 · '+Math.round(lastSeen-before)+' ms');
+        show('perf',true);
+      }
       const prev=data;
-      data=tracker.update(detections,source==='file'?mediaTime*1000:now);
+      data=head&&area()?headCount(detections,view.config,data.peak):tracker.update(detections,source==='file'?mediaTime*1000:now);
       view.tracks=data.tracks;
+      if(lab.trails&&!(head&&area())){
+        const next=new Map();
+        for(const t of data.tracks)next.set(t.id,[...(view.paths.get(t.id)||[]).slice(-15),t.point]);
+        view.paths=next;
+      }
       changed(prev,s);
     }else view.tracks=detections;
     view.draw();
@@ -357,8 +462,13 @@ async function scan(now){
       }else video.currentTime=session.videoTime;
     }
   }catch(e){
-    if(check===revision){console.warn(e);model=null;detect=null;lost('本机识别中断')}
+    if(check===revision){console.warn(e);model=null;detect=null;lost('本机识别中断，请重试或切换模型')}
   }finally{busy=false}
 }
 configure();
 requestAnimationFrame(scan);
+
+function getCamera(){
+  return navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:facing},width:{ideal:1280},height:{ideal:720},frameRate:{ideal:24}}});
+}
+$('boot').remove();

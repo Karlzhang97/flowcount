@@ -1,0 +1,2 @@
+Head detector: https://huggingface.co/tinylens/head-detector-small at c9ec90d7414daf7e2453577437ccd18dd392ae4d, onnx/model.onnx, unmodified. Apache License 2.0, see ../vision/LICENSE and tiny.txt.
+ONNX Runtime Web 1.24.3, MIT, see ort.txt and ort-notices.txt.

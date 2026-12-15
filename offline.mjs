@@ -12,8 +12,8 @@ function state(value){
 }
 function instructions(){
   const status=button.dataset.state;
-  const tip=status==='ready'?'本机已保存应用和识别模型。请开飞行模式，关闭应用后重新打开，试测一次。':
-    status==='loading'?'首次准备约 30 MB。请保持联网，暂时不要关闭页面。':
+  const tip=status==='ready'?'本机已保存应用和两套识别模型。请开飞行模式，关闭应用后重新打开，试测一次。':
+    status==='loading'?'首次准备约 61 MB。请保持联网，暂时不要关闭页面。':
     '请使用系统浏览器，检查网络和存储空间后重试。未就绪时请勿依赖断网启动。';
   show('离线使用','<h3 id="offlineStatus">'+labels[status]+'</h3><p>'+tip+'</p>'+
     (standalone()?'':'<h3>安装到手机桌面</h3><p>iPhone 请用 Safari，点分享，选择「添加到主屏幕」。安卓请用 Chrome，打开菜单，选择「安装应用」或「添加到主屏幕」。</p><p>安装后请联网从桌面图标打开一次，在那里确认「离线就绪」。</p>')+
@@ -61,6 +61,13 @@ async function check(repair=false){
     state(await verify(sw.controller,repair)?'ready':'error');
   }catch{state('error')}finally{checking=false}
 }
+sw?.addEventListener('message',e=>{
+  if(e.data?.type==='flow-install'&&button.dataset.state==='loading'){
+    button.textContent='离线 '+e.data.percent+'%';
+    const label=document.getElementById('offlineStatus');
+    if(label)label.textContent='离线文件准备进度 '+e.data.percent+'%';
+  }
+});
 button.hidden=false;
 button.onclick=instructions;
 document.getElementById('history').setAttribute('aria-label','采样记录');

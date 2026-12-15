@@ -1,0 +1,94 @@
+---
+license: apache-2.0
+pipeline_tag: object-detection
+library_name: transformers
+tags:
+  - head-detection
+  - privacy
+  - anonymization
+  - d-fine
+  - onnx
+base_model: ustc-community/dfine-nano-coco
+---
+
+# tinylens/head-detector-small
+
+Finds **human heads** in photos, from any side: faces, profiles and the backs of heads. 3.7M parameters (D-FINE nano), 7 MB as int8 ONNX, trained only on Open Images boxes (CC BY 4.0 annotations on CC BY 2.0 images), Apache-2.0, so it can be used commercially. It finds where heads are; it does not recognize who anyone is.
+
+- Sibling: [tinylens/head-detector-base](https://huggingface.co/tinylens/head-detector-base) (10.2M)
+- Demo (runs in your browser, nothing is uploaded; can blur all detected heads): [tinylens/head-detector](https://huggingface.co/spaces/tinylens/head-detector)
+
+## Use
+
+ONNX: the input is RGB in [0, 1] resized to 640x640 **without keeping the aspect ratio**. Outputs are `scores` (1, 300, 1), sigmoid probabilities, and `boxes` (1, 300, 4), center x, center y, width, height relative to the image.
+
+```python
+import numpy as np, onnxruntime as ort
+from huggingface_hub import hf_hub_download
+from PIL import Image
+
+sess = ort.InferenceSession(hf_hub_download("tinylens/head-detector-small", "onnx/model_quantized.onnx"))
+img = Image.open("photo.jpg").convert("RGB")
+x = (np.asarray(img.resize((640, 640), Image.BILINEAR), np.float32) / 255).transpose(2, 0, 1)[None]
+scores, boxes = sess.run(None, {"pixel_values": x})
+W, H = img.size
+for q in np.nonzero(scores[0, :, 0] > 0.4)[0]:
+    cx, cy, w, h = boxes[0, q]
+    print(round(float(scores[0, q, 0]), 2), [(cx - w / 2) * W, (cy - h / 2) * H, (cx + w / 2) * W, (cy + h / 2) * H])
+```
+
+transformers (`DFineForObjectDetection`, no remote code):
+
+```python
+from transformers import AutoImageProcessor, DFineForObjectDetection
+proc = AutoImageProcessor.from_pretrained("tinylens/head-detector-small")
+model = DFineForObjectDetection.from_pretrained("tinylens/head-detector-small").eval()
+out = model(**proc(images=img, return_tensors="pt"))
+dets = proc.post_process_object_detection(out, target_sizes=[img.size[::-1]], threshold=0.4)[0]
+```
+
+Files: `onnx/model.onnx` (fp32, 18 MB), `onnx/model_quantized.onnx` (int8, 7 MB), `model.safetensors` + `config.json` + `preprocessor_config.json`.
+
+## Evaluation
+
+COCO-style AP (IoU 0.50:0.95), AP50 and AP on small heads (under 32x32 pixels) on 7,997 Open Images V7 test images (7,972 head boxes). These are everyday Flickr photos (CC BY 2.0, upright) where a human verified whether a human head is present, without group-of boxes (so dense crowds, where Open Images uses one box for the group, are not in the test). None of the compared models was trained on Open Images: the YOLO11 and YOLOv8 models on overhead and angled surveillance-camera images, YOLO26n on CrowdHuman. We ran every model ourselves on the same images at 640 px with a low score threshold. Parameter counts come from the weight files.
+
+| Model | Params | License | AP | AP50 | AP small | CPU ms / image |
+|---|---|---|---|---|---|---|
+| **tinylens/head-detector-small** (this model), fp32 ONNX | 3.7M | apache-2.0 | 44.41 | 72.20 | 14.58 | 22 |
+| tinylens/head-detector-small, int8 ONNX | 3.7M | apache-2.0 | 44.46 | 72.20 | 14.73 | 24 |
+| **tinylens/head-detector-base**, fp32 ONNX | 10.2M | apache-2.0 | 46.69 | 74.27 | 16.46 | 54 |
+| tinylens/head-detector-base, int8 ONNX | 10.2M | apache-2.0 | 46.68 | 74.29 | 16.44 | 50 |
+| [wesjos YOLO26n CrowdHuman](https://huggingface.co/wesjos/YOLO26n-Crowdhuman-Head-Detection) (best.pt) | 2.5M | agpl-3.0 + cc-by-nc-4.0 | 36.37 | 64.80 | 16.69 | 18 |
+| [wesjos YOLO11n](https://huggingface.co/wesjos/YOLO-head-detection) (11n-head.pt) | 2.6M | agpl-3.0 | 13.49 | 24.56 | 4.43 | 13 |
+| [wesjos YOLO11s](https://huggingface.co/wesjos/YOLO-head-detection) (11s-head.pt) | 9.4M | agpl-3.0 | 14.29 | 26.48 | 6.09 | 26 |
+| [wesjos YOLO11m](https://huggingface.co/wesjos/YOLO-head-detection) (11m-head.pt) | 20.1M | agpl-3.0 | 13.88 | 25.25 | 6.14 | 72 |
+| [wesjos YOLOv8n](https://huggingface.co/wesjos/YOLO-head-detection) (v8n-head.pt) | 3.0M | agpl-3.0 | 14.65 | 25.78 | 5.02 | 14 |
+| [wesjos YOLOv8s](https://huggingface.co/wesjos/YOLO-head-detection) (v8s-head.pt) | 11.1M | agpl-3.0 | 15.28 | 27.91 | 5.95 | 28 |
+| [wesjos YOLOv8m](https://huggingface.co/wesjos/YOLO-head-detection) (v8m-head.pt) | 25.9M | agpl-3.0 | 15.16 | 26.92 | 4.67 | 65 |
+
+Where this model (int8) is behind a compared model: AP small (int8 14.73 vs wesjos YOLO26n CrowdHuman 16.69).
+
+The pass criteria were written down before training: both models had to reach the best AP of all compared models (36.37, which is also the best at or under 5M parameters), and int8 had to stay within 1 point of fp32. Both passed on the first and only test run. This model was trained on the Open Images train split, so it has a home advantage on this test set. The surveillance-camera models are far from everyday photos, and their card says so. YOLO26n is closer, but CrowdHuman draws head boxes in its own style. On dense crowds and on camera footage like their training data, the compared models will likely score higher than here. CPU time is ONNX Runtime (ours) or PyTorch (the others) on our test machine's CPU, so treat it as rough.
+
+## Training
+
+- Starting point: `ustc-community/dfine-nano-coco` (Apache-2.0, COCO), fine-tuned at 640x640 for 12,000 steps of 16, AdamW lr 0.0002, warmup 1,000 steps, random crops (70-100% per side) on half the images and horizontal flips; the checkpoint with the best validation AP was kept.
+- Training images: the first 29,999 (by image ID) of the 52,964 Open Images train images where human heads are human-verified (present or absent) and none has group-of boxes.
+- The int8 model stores the convolution and matrix-multiplication weights as per-output-channel symmetric int8 (DequantizeLinear) and computes in fp32.
+- Hardware: one RTX 5070 Ti.
+- Code for data, training, evaluation and export: https://github.com/DenDen047/agent-earning/tree/main/head_detect
+
+## Limitations
+
+- The image is squashed to 640x640, so small and distant heads are often missed: AP on small heads is 14.58 for this model and 16.69 for YOLO26n, which has an extra high-resolution output for tiny heads. Tile large images if you need distant heads.
+- Dense crowds were not in the test (Open Images marks them with one group box), so counting people in packed crowds was not measured. Overhead surveillance views were not measured either.
+- It only says where heads are. It does not identify people, estimate age or gender, or tell where someone is looking.
+- Head blurring in the demo only covers heads the model found; check the result before sharing an image.
+
+## License and attribution
+
+Model weights and code: Apache-2.0.
+
+- Training and test data: [Open Images V7](https://storage.googleapis.com/openimages/web/index.html) boxes and image-level labels (CC BY 4.0, Google), on images licensed CC BY 2.0 by their Flickr authors. Only images marked CC BY 2.0 were used. No images are included in this repository.
+- Starting weights: D-FINE (Peng et al., 2024) COCO checkpoints by ustc-community, Apache-2.0.

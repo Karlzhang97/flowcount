@@ -1,26 +1,28 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8">
+  <meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#f6f8fc">
   <meta name="description" content="手机摄像头实时统计双向过线人次和区域人数，按时采样，可导出记录。">
+  <link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon192.png">
   <title>人流计数器 · FlowCount</title>
-  <link rel="icon" href="logo.svg"><link rel="apple-touch-icon" href="icon.png">
-  <link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">
+  <link rel="icon" href="icon.png">
+  
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="人流计数器">
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
+  <div id="boot" style="padding:14px;background:#fff3ce;position:relative;z-index:20">正在启动人流计数器… 如长时间停在此处，请更新 浏览器。</div>
   <header>
     <div class="wrap top">
-      <h1><img src="logo.svg" width="38" height="38" alt="">人流计数器</h1>
+      <h1><img src="icon.png" style="border-radius:11px" width="38" height="38" alt="">人流计数器</h1>
       <nav>
-        <button id="offline" hidden>离线安装</button>
-        <button id="history"><i data-i="History"></i>采样记录</button>
-        <button id="phone"><i data-i="Smartphone"></i>手机使用</button>
+        <button id="tune"><i data-i="SlidersHorizontal"></i>识别设置</button>
+        <button id="history" aria-label="采样记录"><i data-i="History"></i>采样记录</button>
+        <button id="offline" hidden>离线安装</button><button id="phone" hidden><i data-i="Smartphone"></i>手机使用</button>
         <button id="help" aria-label="使用帮助"><i data-i="CircleHelp"></i><span>使用帮助</span></button>
       </nav>
     </div>
@@ -35,12 +37,17 @@
             <canvas id="overlay" aria-label="拖动端点调整计数线，或在画面上划线、框选"></canvas>
           </div>
           <span id="status" role="status"><b></b><span>示例画面</span></span>
+          
+          <span id="perf" hidden></span><span id="flash" hidden></span>
           <div class="glassActions">
             <button id="flip" aria-label="切换前后摄像头" title="切换前后摄像头" hidden><i data-i="SwitchCamera"></i></button>
             <button id="boxes" aria-label="显示识别框" title="显示或隐藏识别框" aria-pressed="true"><i data-i="ScanFace"></i></button>
             <button id="zoom" aria-label="放大画面" title="放大画面"><i data-i="Maximize"></i></button>
           </div>
-          <div id="loading" hidden><span class="loader"></span><p></p></div>
+          <div id="loading" hidden><span class="loader"></span><p role="status"></p>
+            <progress hidden id="bytes" aria-label="读取内置资源" max="100" style="width:min(70%,310px);height:12px;accent-color:#49dfb2"></progress>
+            <small id="byteLabel" style="color:#d2dfef;font-size:14px"></small>
+          </div>
           <div id="manualPad" hidden>
             <div class="manualTitle">手动计数</div><p id="manualTip"></p>
             <div class="tallies"><button id="plusIn"><i data-i="ArrowDown"></i>进入 <strong>+1</strong></button>
@@ -72,14 +79,15 @@
           </div>
           <p id="modeText">行人穿过计数线时计数，往返各计一次。</p>
         </section>
-        <section class="group" id="directions">
+        <section class="group" id="profileGroup"><h3>识别模型</h3><div class="seg" id="profile"><button value="body" aria-pressed="true">常规 · 全身</button><button value="head" aria-pressed="false">密集 · 人头</button></div><p id="modelTip"></p></section>
+<section class="group" id="directions">
           <h3>计数方向<button class="subtle" id="reverse"><i data-i="ArrowDownUp"></i>对调进出</button></h3>
           <div class="seg" id="direction">
             <button value="both" aria-pressed="true">双向</button><button value="in">仅进入</button><button value="out">仅离开</button>
           </div>
         </section>
         <section class="group timer">
-          <h3>计时方式</h3>
+          <h3>采样时长</h3>
           <div class="seg" id="timer">
             <button value="down" aria-pressed="true"><i data-i="Timer"></i>倒计时</button><button value="up"><i data-i="Stopwatch"></i>正计时</button>
           </div>
@@ -89,8 +97,7 @@
           <p id="upText" hidden>从 00:00 开始计时，手动结束采样。</p>
         </section>
         <section class="group">
-          <h3><label for="place">采样点位 <span>（选填）</span></label></h3>
-          <div class="field"><i data-i="MapPin"></i><input id="place" placeholder="如展馆南门" maxlength="40" autocomplete="off"></div>
+          <div class="field"><i data-i="MapPin"></i><input id="place" aria-label="采样点位" placeholder="点位（选填，如展馆南门）" maxlength="40" autocomplete="off"></div>
         </section>
       </div>
       <div id="session" hidden>
@@ -111,13 +118,13 @@
       </div>
     </aside>
   </main>
-  <footer class="wrap"><i data-i="ShieldCheck"></i>画面仅在本机处理，不上传、不保存视频</footer>
+  <footer class="wrap"><i data-i="ShieldCheck"></i>网页版 1.2 · 画面仅在本机处理，不保存视频</footer>
   <dialog id="modal" aria-labelledby="modalTitle">
     <div class="heading"><h2 id="modalTitle"></h2><button id="close" aria-label="关闭"><i data-i="X"></i></button></div>
     <div id="content"></div>
   </dialog>
   <div id="toast" hidden role="status"></div>
   <script type="module" src="app.mjs"></script>
-  <script type="module" src="offline.mjs"></script>
+<script type="module" src="offline.mjs"></script>
 </body>
 </html>

@@ -2,7 +2,7 @@
 const VISIBLE_MS = 320;
 const RETAIN_MS = 1500;
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
-const foot = box => ({ x: box.x + box.w / 2, y: box.y + 0.94 * box.h });
+const foot = box => ({ x: box.x + box.w / 2, y: box.y + (box.head ? .5 : .94) * box.h });
 
 function overlap(a, b) {
   const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
@@ -19,7 +19,7 @@ function clean(detections) {
     if (![x, y, w, h, score].every(Number.isFinite) || score <= 0) continue;
     const left = Math.max(0, x), top = Math.max(0, y);
     const width = Math.min(1, x + w) - left, height = Math.min(1, y + h) - top;
-    if (width > 0 && height > 0) boxes.push({ x: left, y: top, w: width, h: height, score });
+    if (width > 0 && height > 0) boxes.push({ x: left, y: top, w: width, h: height, score, head: item.head });
   }
   // The detector normally runs NMS. Only suppress near-identical residual boxes.
   boxes.sort((a, b) => b.score - a.score);
@@ -42,7 +42,7 @@ function matchCost(track, box, now) {
   };
   // A larger person can move further across the frame in the same time.
   const sx = Math.min(0.42, 0.018 + (prev.w + box.w) * (0.75 + 1.65 * horizon));
-  const sy = Math.min(0.42, 0.014 + (prev.h + box.h) * (0.45 + 0.85 * horizon));
+  const sy = Math.min(0.42, 0.014 + (prev.h + box.h) * (box.head ? .85+1.9*horizon : .45+.85*horizon));
   const distance = ref => Math.hypot(
     (box.x - ref.x + (box.w - ref.w) / 2) / sx,
     (box.y - ref.y + (box.h - ref.h) / 2) / sy

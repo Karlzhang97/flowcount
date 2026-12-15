@@ -1,10 +1,10 @@
 // Bump the cache version for every release. Keep the previous version until activation.
-const prefix='flowcount-app-'+self.registration.scope+'-';const nameV=prefix+'v1';
-const files=['./','app.css','app.mjs','offline.mjs','icons.mjs','dialogs.mjs','view.mjs',
+const prefix='flowcount-app-'+self.registration.scope+'-';const nameV=prefix+'v2-head-1';
+const files=["heads.mjs","head-worker.mjs","vision/head.onnx","ort/ort.mjs","ort/ort-wasm-simd-threaded.mjs","ort/ort-wasm-simd-threaded.wasm",'./','app.css','app.mjs','offline.mjs','icons.mjs','dialogs.mjs','view.mjs',
   'tracker.mjs','records.mjs','detector.mjs','inference.js','logo.svg','hall.webp',
   'icon.png','icon192.png','manifest.webmanifest','vision/vision_bundle.mjs',
   'vision/vision_wasm_internal.js','vision/vision_wasm_internal.wasm','vision/efficientdet.tflite'];
-const hashes={
+const hashes={"vision/head.onnx":"8dffb3ac35dbad63bb6eabb574baab29b46ab2af7c526d4583d15975fe39cee7","ort/ort-wasm-simd-threaded.wasm":"be0e129949062ad50290ef94683fac8be5bb6156f709e030b7a5f1661a2f6c17",
   'vision/vision_wasm_internal.wasm':'f576c8eb51efd419e700b13c5802cfb9df1d150e1ada442a73eb1194bb2683e3',
   'vision/efficientdet.tflite':'40338edf5ec70d43e318b0a716a84d4564cd1802759a7a07170c7e43796dbf58'
 };
@@ -25,9 +25,18 @@ async function download(cache,file){
   await cache.put(url(file),response);
 }
 async function prepare(){
+  let completed=0;
+  const report=async file=>{
+    await download(cache,file);
+    completed++;
+    const percent=Math.min(99,Math.floor(100*completed/files.length));
+    for(const c of await self.clients.matchAll({includeUncontrolled:true,type:'window'})){
+      if(c.url.startsWith(self.registration.scope))c.postMessage({type:'flow-install',percent});
+    }
+  };
   const cache=await caches.open(nameV);
   for(let i=0;i<files.length;i+=4){
-    await Promise.all(files.slice(i,i+4).map(file=>download(cache,file)));
+    await Promise.all(files.slice(i,i+4).map(report));
   }
 }
 self.addEventListener('install',event=>event.waitUntil(prepare()));

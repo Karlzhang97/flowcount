@@ -1,4 +1,30 @@
 *{box-sizing:border-box}
+#phase{overflow-wrap:anywhere}
+@media(max-width:640px) and (orientation:portrait){
+  #options .group{min-width:0}
+  #options .group:first-of-type h3{display:none}
+  #options .timer{order:1}
+  #options .timer h3{display:none}
+  #options #directions{order:2}
+  #options .group:last-child{order:3}
+  #options #mode button{border-radius:10px}
+  body.active:not(.zoom) .actions{position:fixed;bottom:0;left:0;right:0;padding:12px 15px calc(12px + env(safe-area-inset-bottom));background:white;box-shadow:0 -4px 18px #223b6714;z-index:5}
+  body.active:not(.zoom) footer.wrap{padding-bottom:calc(98px + env(safe-area-inset-bottom))}
+  body:not(.zoom) .settings{padding:14px}
+  #content #download{margin-bottom:10px}
+  dialog #content .result{padding:12px;margin-bottom:12px}
+  dialog #content dl{gap:7px;margin:12px 0}
+}
+#demo,#perf,#flash{position:absolute;z-index:2;color:white;border-radius:20px;background:#0d1c35df;font-size:.875rem;padding:8px 14px}
+#demo{bottom:12px;left:50%;transform:translateX(-50%);white-space:nowrap;border:1px solid #fff6}
+#perf{bottom:8px;left:9px;font:12px/1.35 system-ui;pointer-events:none;padding:5px 10px}
+#flash{bottom:15%;left:50%;transform:translateX(-50%);font-weight:bold;background:#02765a;pointer-events:none}
+#tune{color:var(--blue)}
+body.active #tune{display:none}
+#content .switch{display:flex;align-items:center;justify-content:space-between;padding:13px 0;border-bottom:1px solid #edf0f5}
+#content .switch input{width:21px;height:21px;accent-color:var(--blue)}
+#content input[type=range]{accent-color:var(--blue);height:32px}
+@media(max-width:560px){.top #tune{font-size:.86rem}.top #tune .ico{display:none}}
 #offline{font-size:.875rem;color:var(--blue);gap:5px}
 #offline[data-state=ready]{color:#008368}
 #offline[data-state=error]{color:#b24c14}
@@ -303,3 +329,6 @@ dialog dl{display:grid;grid-template-columns:auto 1fr;gap:10px;margin:18px 0;fon
   .seg button,.modes button{font-size:.88rem}
   .extra{gap:5px!important}
 }
+
+#modelTip{display:block;color:#536785;line-height:1.45} #profileGroup{order:0} #profile button:disabled{opacity:.85} #profile button{min-height:40px} #profile button[aria-pressed=true]{color:#1257e4} @media(max-width:640px){#profileGroup h3{display:none}#modelTip{font-size:.79rem}}
+@media(max-width:520px){.top nav{gap:4px}#tune,#offline{font-size:.75rem!important}h1{font-size:1rem}.top h1 img{width:26px;height:26px}.top h1{gap:4px}}@media(max-width:365px){.top h1 img{display:none}#tune{font-size:0!important}#tune .ico{display:block!important}}
