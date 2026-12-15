@@ -1,0 +1,64 @@
+// Bump the cache version for every release. Keep the previous version until activation.
+const prefix='flowcount-app-'+self.registration.scope+'-';const nameV=prefix+'v1';
+const files=['./','app.css','app.mjs','offline.mjs','icons.mjs','dialogs.mjs','view.mjs',
+  'tracker.mjs','records.mjs','detector.mjs','inference.js','logo.svg','hall.webp',
+  'icon.png','icon192.png','manifest.webmanifest','vision/vision_bundle.mjs',
+  'vision/vision_wasm_internal.js','vision/vision_wasm_internal.wasm','vision/efficientdet.tflite'];
+const hashes={
+  'vision/vision_wasm_internal.wasm':'f576c8eb51efd419e700b13c5802cfb9df1d150e1ada442a73eb1194bb2683e3',
+  'vision/efficientdet.tflite':'40338edf5ec70d43e318b0a716a84d4564cd1802759a7a07170c7e43796dbf58'
+};
+const url=file=>new URL(file,self.registration.scope).href;
+const allowed=new Set(files.map(url));
+async function download(cache,file){
+  const response=await fetch(url(file),{cache:'no-store',credentials:'same-origin',redirect:'error'});
+  if(response.status!==200)throw Error(file);
+  const type=response.headers.get('content-type')||'';
+  if(file==='./'){
+    if(!(await response.clone().text()).includes('src="offline.mjs"'))throw Error('Login required');
+  }else if(type.includes('html'))throw Error(file);
+  if(hashes[file]){
+    const hash=await crypto.subtle.digest('SHA-256',await response.clone().arrayBuffer());
+    const hex=Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('');
+    if(hex!==hashes[file])throw Error(file);
+  }
+  await cache.put(url(file),response);
+}
+async function prepare(){
+  const cache=await caches.open(nameV);
+  for(let i=0;i<files.length;i+=4){
+    await Promise.all(files.slice(i,i+4).map(file=>download(cache,file)));
+  }
+}
+self.addEventListener('install',event=>event.waitUntil(prepare()));
+self.addEventListener('activate',event=>event.waitUntil((async()=>{
+  await self.clients.claim();
+  for(const key of await caches.keys()){
+    if(key.startsWith(prefix)&&key!==nameV)await caches.delete(key);
+  }
+})()));
+self.addEventListener('fetch',event=>{
+  const req=event.request;
+  if(req.method!=='GET')return;
+  const key=req.url===url('index.html')?url('./'):req.url;
+  if(!allowed.has(key))return;
+  event.respondWith((async()=>{
+    const cache=await caches.open(nameV);
+    return await cache.match(key,{ignoreVary:true})||fetch(req);
+  })());
+});
+let repair;
+self.addEventListener('message',event=>event.waitUntil((async()=>{
+  const port=event.ports[0];
+  if(!port)return;
+  try{
+    const cache=await caches.open(nameV);
+    const missing=[];
+    for(const f of files)if(!await cache.match(url(f),{ignoreVary:true}))missing.push(f);
+    if(missing.length&&event.data==='repair'){
+      repair??=prepare().finally(()=>repair=null);
+      await repair;
+    }else if(missing.length)throw Error('Incomplete');
+    port.postMessage(true);
+  }catch{port.postMessage(false)}
+})()));

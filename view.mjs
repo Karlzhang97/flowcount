@@ -1,0 +1,151 @@
+const $ = id => document.getElementById(id);
+const canvas=$('overlay'),frame=$('frame'),screen=$('screen'),ctx=canvas.getContext('2d');
+const stillBoxes = [
+ [181,410,173,547],[372,167,149,345],[600,237,147,378],[860,305,211,541],[1311,280,175,495]
+].map(([x,y,w,h])=>({x:x/1586,y:y/992,w:w/1586,h:h/992}));
+const defaults=mode=>mode==='line'?{a:{x:.085,y:.605},b:{x:.915,y:.605}}:{a:{x:.14,y:.29},b:{x:.86,y:.85}};
+const clamp=(n,min=0,max=1)=>Math.max(min,Math.min(max,n));
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+const inside=(p,{a,b})=> (p.x-a.x)*(p.x-b.x)<=0 && (p.y-a.y)*(p.y-b.y)<=0;
+function rectCorners({a,b}) {return [a,{x:b.x,y:a.y},b,{x:a.x,y:b.y}];}
+
+export class View {
+  constructor(onEdit){
+    this.points={line:defaults('line'),area:defaults('area')};
+    this.mode='line';
+    this.direction='both';
+    this.boxes=true;
+    this.editable=true;
+    this.example=true;
+    this.tracks=[];
+    this.onEdit=onEdit;
+    new ResizeObserver(()=>this.resize()).observe(screen);
+    canvas.onpointerdown=e=>this.start(e);
+    canvas.onpointermove=e=>this.move(e);
+    canvas.onpointerup=e=>this.end(e);
+    canvas.onpointercancel=e=>this.end(e,true);
+    this.resize();
+  }
+  get zone(){return this.points[this.mode];}
+  get config(){return {mode:this.mode,...this.zone};}
+  reset(){this.points[this.mode]=defaults(this.mode);this.draw()}
+  reverse(){const {a,b}=this.zone;this.points.line={a:b,b:a};this.draw()}
+  resize(){
+    const video=$('video');
+    const ratio=this.example?1586/992:video.videoWidth/video.videoHeight || 1.6;
+    const w=screen.clientWidth,h=screen.clientHeight;
+    if(!w||!h) return;
+    const cover=this.example&&!document.body.classList.contains('zoom');
+    this.w=cover?w:Math.min(w,h*ratio);this.h=cover?h:this.w/ratio;
+    const imageWidth=Math.max(this.w,this.h*ratio),imageHeight=imageWidth/ratio;
+    this.samples=stillBoxes.map(t=>({
+      x:.5+(t.x-.5)*imageWidth/this.w, y:.5+(t.y-.5)*imageHeight/this.h,
+      w:t.w*imageWidth/this.w, h:t.h*imageHeight/this.h
+    }));
+    frame.style.width=this.w+'px';frame.style.height=this.h+'px';
+    const scale=Math.min(2,devicePixelRatio||1);
+    canvas.width=Math.round(this.w*scale);canvas.height=Math.round(this.h*scale);
+    ctx.setTransform(scale,0,0,scale,0,0);
+    this.draw();
+  }
+  px({x,y}){return {x:x*this.w,y:y*this.h}}
+  point(e){const r=canvas.getBoundingClientRect();return {x:clamp((e.clientX-r.left)/r.width),y:clamp((e.clientY-r.top)/r.height)}}
+  start(e){
+    if(!this.editable||this.drag||e.button!==0)return;
+    const p=this.point(e),{a,b}=this.zone;
+    const corners=this.mode==='line'?[a,b]:rectCorners(this.zone);
+    const index=corners.findIndex(q=>dist(this.px(q),this.px(p))<24);
+    const [u,v,q]=[a,b,p].map(x=>this.px(x));
+    const along=clamp(((q.x-u.x)*(v.x-u.x)+(q.y-u.y)*(v.y-u.y))/(dist(u,v)**2||1));
+    const onLine=dist(q,{x:u.x+(v.x-u.x)*along,y:u.y+(v.y-u.y)*along})<13;
+    const pan=index<0&&(this.mode==='line'?onLine:inside(p,this.zone));
+    this.drag={id:e.pointerId,p,a,b,index,pan,corners,mode:this.mode};
+    canvas.setPointerCapture(e.pointerId);
+  }
+  move(e){
+    const d=this.drag;
+    if(!d||e.pointerId!==d.id||this.mode!==d.mode||!this.editable)return;
+    const p=this.point(e);
+    let a,b;
+    if(d.pan){
+      const dx=clamp(p.x-d.p.x,-Math.min(d.a.x,d.b.x),1-Math.max(d.a.x,d.b.x));
+      const dy=clamp(p.y-d.p.y,-Math.min(d.a.y,d.b.y),1-Math.max(d.a.y,d.b.y));
+      a={x:d.a.x+dx,y:d.a.y+dy};b={x:d.b.x+dx,y:d.b.y+dy};
+    }else if(d.index>=0){
+      if(this.mode==='area'){a=p;b=d.corners[(d.index+2)%4]}
+      else {a=d.index===0?p:d.a;b=d.index===1?p:d.b}
+    }else{a=d.p;b=p}
+    this.points[this.mode]={a,b};this.draw();
+  }
+  end(e,cancel=false){
+    const d=this.drag;if(!d||e.pointerId!==d.id)return;
+    this.drag=null;
+    const {a,b}=this.points[d.mode];
+    if(cancel||!this.editable||dist(this.px(a),this.px(b))<36||(d.mode==='area'&&(Math.abs(a.x-b.x)*this.w<28||Math.abs(a.y-b.y)*this.h<28))){
+      this.points[d.mode]={a:d.a,b:d.b};
+    }
+    this.draw();
+    this.onEdit();
+  }
+  draw(){
+    const {w,h}=this;
+    if(!w||!h)return;
+    const small=w<510;
+    ctx.clearRect(0,0,w,h);
+    const a=this.px(this.zone.a),b=this.px(this.zone.b);
+    const line=this.mode==='line';
+    const handles=line?[a,b]:rectCorners({a,b});
+    if(!line){
+      ctx.fillStyle='rgba(1,12,31,.36)';
+      ctx.beginPath();ctx.rect(0,0,w,h);ctx.rect(a.x,a.y,b.x-a.x,b.y-a.y);ctx.fill('evenodd');
+      ctx.fillStyle='rgba(33,255,200,.06)';ctx.fillRect(a.x,a.y,b.x-a.x,b.y-a.y);
+    }
+    if(this.boxes)for(const t of this.example?this.samples:this.tracks){
+      const active=line||inside({x:t.x+t.w/2,y:t.y+t.h*.94},this.zone);
+      const x=t.x*w,y=t.y*h,bw=t.w*w,bh=t.h*h;
+      const r=Math.min(small?7:13,bw*.27,bh*.27);
+      ctx.save();
+      ctx.strokeStyle=active?'#59ecff':'#d4e3ef';ctx.lineWidth=1;
+      ctx.globalAlpha=active?.78:.52;ctx.strokeRect(x,y,bw,bh);
+      ctx.globalAlpha=active?1:.65;ctx.lineWidth=small?1.6:2.5;
+      ctx.shadowColor='#0b435680';ctx.shadowBlur=2;ctx.beginPath();
+      for(const i of [1,-1])for(const j of [1,-1]){
+        const cx=x+(i===1?0:bw),cy=y+(j===1?0:bh);
+        ctx.moveTo(cx+i*r,cy);ctx.lineTo(cx,cy);ctx.lineTo(cx,cy+j*r);
+      }
+      ctx.stroke();
+      if(!this.example){
+        ctx.beginPath();ctx.arc(x+bw/2,y+bh*.94,small?2.5:4,0,Math.PI*2);
+        ctx.fillStyle=active?'#54efff':'white';ctx.fill();
+      }
+      ctx.restore();
+    }
+    ctx.save();
+    ctx.shadowColor='#00241b99';ctx.shadowBlur=4;ctx.strokeStyle='#35ffbe';
+    ctx.lineWidth=small?2.6:3.5;ctx.lineCap='round';
+    ctx.beginPath();ctx.moveTo(a.x,a.y);
+    for(const p of handles.slice(1))ctx.lineTo(p.x,p.y);
+    if(!line)ctx.closePath();
+    ctx.stroke();ctx.restore();
+    if(this.editable)for(const p of handles){
+      ctx.save();ctx.beginPath();ctx.arc(p.x,p.y,small?6:8,0,2*Math.PI);
+      ctx.fillStyle='#0eda9c';ctx.strokeStyle='white';ctx.lineWidth=small?2.5:3;
+      ctx.shadowColor='#183c50aa';ctx.shadowBlur=5;ctx.fill();ctx.shadowBlur=0;ctx.stroke();ctx.restore();
+    }
+    if(line&&dist(a,b)>40){
+      const angle=Math.atan2(b.y-a.y,b.x-a.x);
+      for(const side of [1,-1]){
+        if(this.direction===(side===1?'out':'in')) continue;
+        const radius=small?19:26, x=(a.x+b.x)/2-Math.sin(angle)*side*radius, y=(a.y+b.y)/2+Math.cos(angle)*side*radius;
+        if(y<12||y>h-12||x<24||x>w-24)continue;
+        ctx.save();ctx.translate(x,y);ctx.scale(small?.83:1,small?.83:1);
+        ctx.fillStyle='#0a192de0';ctx.beginPath();
+        if(ctx.roundRect)ctx.roundRect(-31,-14,62,28,8);else ctx.rect(-31,-14,62,28);
+        ctx.fill();ctx.textBaseline='middle';ctx.font='500 14px system-ui,sans-serif';ctx.fillStyle='white';ctx.fillText(side===1?'进入':'离开',-6,0);
+        ctx.translate(-17,0);ctx.rotate(angle+(side===1?0:Math.PI));
+        ctx.strokeStyle=side===1?'#46ffc4':'#ffad65';ctx.lineWidth=2;ctx.lineCap='round';ctx.lineJoin='round';
+        ctx.beginPath();ctx.moveTo(0,-6);ctx.lineTo(0,6);ctx.lineTo(-4.5,1.5);ctx.moveTo(0,6);ctx.lineTo(4.5,1.5);ctx.stroke();ctx.restore();
+      }
+    }
+  }
+}

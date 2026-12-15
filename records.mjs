@@ -1,0 +1,99 @@
+const storageKey = 'flowcount.records.v1';
+
+export function createStore(storage) {
+  let records = new Map();
+  // Retry unsaved changes alongside fresh records from other tabs.
+  const pending = new Map();
+
+  function refresh() {
+    if (!storage) return false;
+    try {
+      const rows = JSON.parse(storage.getItem(storageKey) ?? '[]');
+      if (!Array.isArray(rows)) return false;
+      records = new Map(rows
+        .filter(r => typeof r?.id === 'string' && Number.isFinite(r.started))
+        .map(r => [r.id, r]));
+      for (const [id, row] of pending) {
+        if (row) records.set(id, row);
+        else records.delete(id);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function change(id, row) {
+    const readable = refresh();
+    if (row) records.set(id, row);
+    else if (!records.delete(id)) return false;
+    if (!storage) return false;
+    pending.set(id, row);
+    if (!readable) return false;
+    try {
+      storage.setItem(storageKey, JSON.stringify([...records.values()]));
+      pending.clear();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  return {
+    list() {
+      refresh();
+      return [...records.values()].sort((a, b) => b.started - a.started).map(r => ({ ...r }));
+    },
+    add(record) { return change(record.id, { ...record }); },
+    remove(id) { return change(id, null); }
+  };
+}
+
+const pad = n => String(n).padStart(2, '0');
+
+export function formatTime(seconds) {
+  const time = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
+  const hours = Math.floor(time / 3600);
+  const minutes = Math.floor(time / 60) % 60;
+  return (hours ? pad(hours) + ':' : '') + pad(minutes) + ':' + pad(time % 60);
+}
+
+export function dateLabel(timestampMs) {
+  const d = new Date(timestampMs);
+  if (Number.isNaN(d.getTime())) return '';
+  const date = [d.getFullYear(), pad(d.getMonth() + 1), pad(d.getDate())].join('-');
+  return date + ' ' + [d.getHours(), d.getMinutes(), d.getSeconds()].map(pad).join(':');
+}
+
+export function summary(record) {
+  return record.mode === 'area' ? `峰值 ${record.peak} 人` : `共 ${record.total} 人次`;
+}
+
+const sources = { camera: '摄像头', file: '导入视频', manual: '手动计数' };
+const directions = { both: '双向', in: '仅进入', out: '仅离开' };
+
+function cell(value) {
+  let text = String(value ?? '');
+  // Spreadsheet programs can evaluate formula prefixes even in quoted fields.
+  if (/^[\s\x00-\x1f]*[=+@\-＝＋＠－]|^[\t\r\n]/u.test(text)) text = "'" + text;
+  return '"' + text.replaceAll('"', '""') + '"';
+}
+
+export function csv(records) {
+  const rows = [[
+    '开始时间', '采样点位', '来源', '计数方式', '计数方向', '计时方式', '设定时长(秒)',
+    '实际时长(秒)', '过线人次', '进入人次', '离开人次', '区域累计轨迹数', '结束时人数',
+    '峰值人数', '平均人数', '结束原因'
+  ]];
+  for (const r of records) {
+    const line = r.mode === 'line';
+    const down = r.timer === 'down';
+    rows.push([
+      dateLabel(r.started), r.place, sources[r.source], line ? '过线计数' : '区域计数',
+      line ? directions[r.direction] : '', down ? '倒计时' : '正计时', down ? r.target : '',
+      r.seconds, line ? r.total : '', line ? r.forward : '', line ? r.backward : '',
+      line ? '' : r.total, line ? '' : r.current, line ? '' : r.peak, line ? '' : r.average, r.reason
+    ]);
+  }
+  return '\uFEFF' + rows.map(row => row.map(cell).join(',')).join('\r\n') + '\r\n';
+}
