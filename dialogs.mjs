@@ -1,3 +1,4 @@
+import {partial,comparable,volume,totals} from './intervals.mjs';
 import {icon} from './icons.mjs';
 import {comparison} from './records.mjs';
 import {createStore, dateLabel, formatTime, csv, summary} from './records.mjs';
@@ -29,7 +30,8 @@ export function toast(message){
   toastTimer=setTimeout(()=>$('toast').hidden=true,3200);
 }
 export function customDuration(value,choose){
-  show('自定义倒计时','<p>设置本次采样时长，最长 24 小时。</p><form id="custom"><div class="choices"><label class="field"><input id="mins" aria-label="分钟" type="number" inputmode="numeric" min="0" max="1440" value="'+Math.floor(value/60)+'"><span>分</span></label><label class="field"><input id="secs" aria-label="秒" type="number" inputmode="numeric" min="0" max="59" value="'+value%60+'"><span>秒</span></label></div><p class="error"></p><button class="primary">确定</button></form>');
+  show('采样时长','<button class="timerUp" id="timerUp">'+icon('Stopwatch')+'<span>正计时<small>从零开始，手动结束</small></span>'+icon('ChevronDown')+'</button><h3>自定义倒计时</h3><p>单轮最长 24 小时，可按设定时长连续采样。</p><form id="custom"><div class="choices"><label class="field"><input id="mins" aria-label="分钟" type="number" inputmode="numeric" min="0" max="1440" value="'+Math.floor(value/60)+'"><span>分</span></label><label class="field"><input id="secs" aria-label="秒" type="number" inputmode="numeric" min="0" max="59" value="'+value%60+'"><span>秒</span></label></div><p class="error"></p><button class="primary">确定</button></form>');
+  $('timerUp').onclick=()=>{choose(0);modal.close()};
   $('custom').onsubmit=e=>{
     e.preventDefault();
     const s=Number($('mins').value)*60+Number($('secs').value);
@@ -45,63 +47,127 @@ function download(rows){
   setTimeout(()=>URL.revokeObjectURL(link.href),30000);
 }
 
-export function report(r,fromHistory=false,saved=true){
+export function method(r){
+  return (r.mode==='line'?directions[r.direction]+'过线':'区域人数')+' · '+(r.source==='manual'?'手动':r.head?'人头':'全身');
+}
+const point=r=>escape(r.place||'未命名点位');
+const lengthLabel=s=>s>0&&s<1?'不足 1 秒':formatTime(s);
+const sub=r=>dateLabel(r.started).slice(5,16)+' · '+lengthLabel(r.seconds);
+const batchRows=r=>records.list().filter(x=>x.batch===r.batch).reverse();
+function comparisonText(r){
+  const last=records.list().find(item=>comparable(r,item));
+  if(!last)return '';
+  const diff=volume(r)-volume(last);
+  return '<div class="delta">较同点位上次'+(r.mode==='area'?'峰值':'')+(diff===0?'持平':(diff>0?'多 ':'少 ')+Math.abs(diff)+(r.mode==='area'?' 人':' 人次'))+'<small>'+sub(last)+'</small></div>';
+}
+function resultCard(label,value,context){
+  return '<div class="result"><span>'+label+'</span><strong>'+value+'</strong><small>'+context+'</small></div>';
+}
+function actionBar(fromHistory,saved,scope){
+  return (fromHistory?'':saved?'<p class="saved">'+icon('CircleCheck')+'已保存到本机记录</p>':'<p class="error">保存失败，请先导出 CSV 再关闭。</p>')+
+    '<div class="resultButtons"><button class="primary" id="again">'+(fromHistory?'返回记录':icon('Repeat2')+'再测一次')+'</button><button class="outline" id="download">'+icon('Download')+'导出'+scope+' CSV</button></div>';
+}
+function actionLinks(rows,back){
+  $('again').onclick=back;
+  $('download').onclick=()=>download(rows);
+}
+function groupReport(rows,saved,again,back){
+  const r=rows[0],sum=totals(rows),line=r.mode==='line';
+  const missing=rows.filter(item=>item.frames===0).length;
+  const list=rows.slice(-12),max=Math.max(1,...list.map(volume));
+  show(back?'连续采样详情':'连续采样完成',
+    resultCard(line?'累计过线':'区域人数峰值',line?sum.total+' 人次':sum.peak+' 人',
+      point(r)+' · '+rows.length+' 轮 · '+lengthLabel(sum.seconds)+(line?'':' · 平均 '+sum.average+' 人'))+
+    (line&&r.direction==='both'?'<div class="summaryStats"><div>进入<b>'+sum.forward+'</b></div><div>离开<b>'+sum.backward+'</b></div></div>':'')+
+    (missing?'<p class="error">有 '+missing+' 轮没有完成识别，结果可能不完整。</p>':'')+
+    '<h3>每轮'+(line?'人次':'峰值')+(rows.length>12?'（最近 12 轮）':'')+(partial(rows.at(-1))?'<small>灰色为未满时长</small>':'')+'</h3>'+
+    '<div class="bars" aria-label="分轮统计">'+list.map(item=>'<button data-jump="'+item.round+'" aria-label="第 '+item.round+' 轮，'+summary(item)+'"><b>'+volume(item)+'</b><i class="'+(partial(item)?'partial':'')+'" style="height:'+Math.max(2,Math.round(68*volume(item)/max))+'px"></i><small>'+item.round+'</small></button>').join('')+'</div>'+
+    actionBar(!!back,saved,'本组')+
+    '<div id="roundList">'+rows.map((item,i)=>'<button class="roundLine" id="round-'+item.round+'" data-round="'+i+'"><span>第 '+item.round+' 轮<small>'+lengthLabel(item.seconds)+(partial(item)?' · 未满时长':'')+'</small></span><b>'+summary(item)+'</b>'+icon('ChevronDown')+'</button>').join('')+'</div>');
+  actionLinks(rows,back||(()=>{again();modal.close()}));
+  for(const b of document.querySelectorAll('[data-round]'))b.onclick=()=>report(rows[b.dataset.round],true,saved,null,null,()=>groupReport(rows,saved,again,back));
+  for(const b of document.querySelectorAll('[data-jump]'))b.onclick=()=>$('round-'+b.dataset.jump).click();
+}
+
+export function report(r,fromHistory=false,saved=true,rows,again,parent){
+  if(rows&&r.batch)return groupReport(rows,saved,again);
   const line=r.mode==='line';
   const metric=line?r.total+' 人次':r.peak+' 人';
-  const pairs=[['点位',r.place||'未命名点位'],['开始时间',dateLabel(r.started)],['有效时长',formatTime(r.seconds)],['采样来源',sources[r.source]],
-    ...(line?[['计数方向',directions[r.direction]],['进入',r.direction==='out'?'未计入':r.forward+' 人次'],['离开',r.direction==='in'?'未计入':r.backward+' 人次']]:
-    [['结束时人数',r.current+' 人'],['平均人数',r.average+' 人'],...(r.head?[]:[['累计入框轨迹',r.total+' 条']])]),['结束原因',r.reason]];
-  if(r.sensitivity)pairs.push(['识别模型',r.head?(line?'人头':'人头 · 四分区'):'全身'], ['灵敏度',r.sensitivity],['平均处理速度',r.fps+' 帧/秒 · '+r.ms+' ms/帧']);
-  show(fromHistory?'采样详情':'采样完成',
-    '<div class="result">'+(line?'累计过线':'区域人数峰值')+'<strong>'+escape(metric)+'</strong></div><dl>'+details(pairs)+'</dl>'+
-    (r.source==='manual'?'':'<label class="field"><span>人工'+(line?'人次':'峰值')+'</span><input type="number" step="1" min="0" inputmode="numeric" id="truth" placeholder="选填，自动计算误差"></label><p id="errorRate"></p>')+
-    (line?'':r.head?'<p>按头部中心判断是否在框内。显示瞬时人数，遮挡、海报及反光可能影响结果。</p>':'<p>区域人数按脚点统计。同一人重新出现或暂停后恢复，可能产生多条轨迹。</p>')+
-    (fromHistory?'':saved?'<p>已保存到本机的采样记录。</p>':'<p class="error">本机存储不可用，刷新前请导出本次记录。</p>')+
-    '<button class="primary" id="again">'+(fromHistory?'返回记录':'再测一次')+'</button><button class="outline" id="download">'+icon('Download')+'导出本次 CSV</button>');
+  const pairs=[['开始时间',dateLabel(r.started)],['采样来源',sources[r.source]],['计数方式',method(r)],['结束原因',r.reason]];
+  if(r.sensitivity)pairs.push(['灵敏度',r.sensitivity],['平均处理速度',r.fps+' 帧/秒 · '+r.ms+' ms/帧']);
+  const values=line?[['进入',r.direction==='out'?'—':r.forward],['离开',r.direction==='in'?'—':r.backward]]:[['结束时',r.current],['平均',r.average]];
+  const detailsText=values.map(([k,v])=>'<div>'+k+'<b>'+v+'</b></div>').join('');
+  const canReuse=fromHistory&&document.body.dataset.phase==='idle'&&!parent;
+  const low=r.source==='camera'&&line&&r.fps<3&&r.frames>0;
+  show(parent?'第 '+r.round+' 轮':fromHistory?'采样详情':'采样完成',
+    resultCard(line?'累计过线':'区域人数峰值',escape(metric),point(r)+' · '+lengthLabel(r.seconds)+(partial(r)?' · 未满时长':''))+
+    '<div class="summaryStats">'+detailsText+'</div>'+comparisonText(r)+
+    (r.frames===0?'<p class="error">本轮没有完成识别，不能据此判断人数为零。</p>':low?'<p class="error">处理速度偏低，快速过线可能漏计。</p>':'')+
+    (parent?'':actionBar(fromHistory,saved,'本次'))+
+    (parent?'<button class="outline" id="again">返回本组</button>':'')+
+    (canReuse?'<button class="outline" id="reuse">套用此设置</button>':'')+
+    (r.batch&&fromHistory&&!parent?'<button id="groupReport" class="outline">查看整组采样</button>':'')+
+    '<dl>'+details(pairs)+'</dl>'+
+    (r.source==='manual'?'':'<label class="field"><span>人工'+(line?'人次':'峰值')+'</span><input type="number" step="1" min="0" inputmode="numeric" id="truth" placeholder="选填，核对误差"></label><p id="errorRate"></p>')+
+    (line?'':'<p>按'+(r.head?'头部中心':'脚点')+'统计框内人数。不同轮的峰值不能相加。</p>')+
+    (parent?'<button class="outline" id="download">导出本轮 CSV</button>':''));
   if($('truth')){
-    const update=()=>setComparison();
-    function setComparison(){
-      $('errorRate').textContent=(r.truth==null?'':'绝对误差 '+Math.abs((line?r.total:r.peak)-r.truth)+'，相对误差 '+comparison(r));
-    }
-    $('truth').value=r.truth??'';update();
+    const compare=()=>$('errorRate').textContent=r.truth==null?'':'绝对误差 '+Math.abs(volume(r)-r.truth)+'，相对误差 '+comparison(r);
+    $('truth').value=r.truth??'';compare();
     $('truth').oninput=()=>{
       const input=$('truth');
       if(!input.validity.valid||!Number.isSafeInteger(Number(input.value))){$('errorRate').textContent='请输入非负整数';return}
-      r.truth=input.value===''?null:Number(input.value);
-      update();
+      r.truth=input.value===''?null:Number(input.value);compare();
       if(!records.add(r))$('errorRate').textContent+=' · 请及时导出';
     };
   }
-  $('again').onclick=()=>fromHistory?historyList():modal.close();
-  $('download').onclick=()=>download([r]);
+  if(canReuse)$('reuse').onclick=()=>{modal.close();window.dispatchEvent(new CustomEvent('flow-reuse',{detail:r}))};
+  if($('groupReport'))$('groupReport').onclick=()=>groupReport(batchRows(r),true,null,historyList);
+  actionLinks([r],parent|| (fromHistory?historyList:()=>{again?.();modal.close()}));
 }
+
+let filters={site:null,mode:''};
 function confirmDelete(r){
-  show('删除这条记录？','<p>'+escape(r.place||'未命名点位')+' · '+escape(dateLabel(r.started))+'<br>删除后无法恢复。</p><button class="danger" id="confirm">删除</button><button class="outline" id="cancel">取消</button>');
+  show('删除这条记录？','<p>'+point(r)+' · '+dateLabel(r.started)+'<br>删除后无法恢复。</p><button class="danger" id="confirm">删除</button><button class="outline" id="cancel">取消</button>');
   $('confirm').onclick=()=>{
     const saved=records.remove(r.id);
     historyList();
-    if(!saved)$('content').insertAdjacentHTML('afterbegin','<p>仅从本页移除，应用存储不可用。</p>');
+    if(!saved)$('content').insertAdjacentHTML('afterbegin','<p class="error">仅从本页移除，本机存储不可用。</p>');
   };
   $('cancel').onclick=historyList;
 }
 function historyList(){
-  const rows=records.list();
-  if(!rows.length)return show('采样记录','<p>还没有采样记录。完成一次采样后，可以在这里查看结果、导出 CSV。</p><p>记录只保存在此设备上。</p>');
-  show('采样记录','<p>共 '+rows.length+' 条，保存在本机。请在清理应用数据前导出。</p><button class="outline" id="all">'+icon('Download')+'导出全部 CSV</button>'+
-    rows.map(r=>'<div class="historyItem"><button><b>'+escape(r.place||'未命名点位')+'</b><span>'+escape(dateLabel(r.started))+' · '+formatTime(r.seconds)+'</span><small>'+escape(sources[r.source])+' · '+(r.mode==='area'?'区域计数':escape(directions[r.direction])+'过线')+'</small><strong>'+escape(summary(r))+'</strong></button><button aria-label="删除记录">'+icon('Trash2')+'</button></div>').join(''));
-  $('all').onclick=()=>download(rows);
-  document.querySelectorAll('.historyItem').forEach((item,i)=>{
-    item.children[0].onclick=()=>report(rows[i],true);
-    item.children[1].onclick=()=>confirmDelete(rows[i]);
-  });
+  const all=records.list();
+  if(!all.length){show('采样记录','<div class="empty">'+icon('ClipboardList')+'<h3>还没有采样记录</h3><p>结束采样后，结果会保存在此设备上。<br>可以按点位筛选、复测和导出 CSV。</p><button class="primary" id="return">返回采样</button></div>');$('return').onclick=()=>modal.close();return}
+  const sites=[...new Set(all.map(r=>r.place))];
+  if(!sites.includes(filters.site))filters.site=null;
+  show('采样记录','<div class="filters"><select id="siteFilter" aria-label="按点位筛选"><option value="">全部点位</option>'+
+    sites.map((site,i)=>'<option value="'+i+'">'+escape(site||'未命名点位')+'</option>').join('')+
+    '</select><select id="modeFilter" aria-label="按方式筛选"><option value="">全部方式</option><option value="line">过线计数</option><option value="area">区域计数</option></select></div><div id="matching"></div>');
+  $('siteFilter').value=filters.site==null?'':String(sites.indexOf(filters.site));
+  $('modeFilter').value=filters.mode;
+  function refresh(){
+    filters={site:sites[$('siteFilter').value]??null,mode:$('modeFilter').value};
+    const rows=all.filter(r=>(filters.site==null||filters.site===r.place)&&(!filters.mode||filters.mode===r.mode));
+    $('matching').innerHTML='<div class="listTop"><small>共 '+rows.length+' 条 · 仅本机</small><button id="all" '+(!rows.length?'disabled':'')+'>'+icon('Download')+(rows.length===all.length?'导出全部':'导出筛选')+' CSV</button></div>'+
+      (rows.length?rows.map(r=>'<div class="historyItem"><button><span><b>'+point(r)+'</b><small>'+sub(r)+'</small><small>'+method(r)+(r.round?' · 第 '+r.round+' 轮':'')+(partial(r)?' · 未满':'')+'</small></span><strong>'+summary(r)+'</strong></button><button aria-label="删除记录">'+icon('Trash2')+'</button></div>').join(''):'<p>暂无匹配记录，请更换筛选条件。</p>');
+    $('all').onclick=()=>download(rows);
+    document.querySelectorAll('.historyItem').forEach((item,i)=>{
+      item.children[0].onclick=()=>report(rows[i],true);
+      item.children[1].onclick=()=>confirmDelete(rows[i]);
+    });
+  }
+  $('siteFilter').onchange=$('modeFilter').onchange=refresh;
+  refresh();
 }
-$('history').onclick=historyList;
-$('phone').onclick=()=>$('help').click();
+$('history').onclick=()=>{filters={site:null,mode:''};historyList()};
 $('help').onclick=()=>show('使用帮助',
+  '<h3>先试数 30 秒</h3><p>过线模式打开摄像头后，点「试数 30 秒」。按设定方向，每通过一人点一次 +1，对照自动结果。试数不会进入正式采样记录。</p>'+
+  '<h3>连续采样</h3><p>如需每 5 分钟留一条记录，选 5 分钟并打开「连续采样」。历史详情可套用点位、计数范围和时长。请确认手机方向和机位与上次一致。</p>'+
 
   '<h3>密集场景</h3><p>打开相机前选「密集 · 人头」。尽量架高手机斜向下拍，让头部在画面中清晰可见。过线时以头部中心为准，区域模式将同一帧分四块识别，较慢。超过 30 个目标时改用圆点标记。完全被挡住的人无法观测。</p><h3>在门口数人流</h3><p>固定手机，稍微朝下拍，确保看得见行人的脚。打开摄像头后横跨通道划线，线两侧都要留出空间。按画面箭头核对进出方向，再点「开始采样」。</p>'+
   '<h3>在展位数人数</h3><p>切换到「区域计数」，拖动四角改变范围，拖动框内可移动。常规模式按脚点、密集模式按头部中心判断是否在场，结束后查看峰值、平均和结束时人数。</p>'+
   '<h3>计数口径与误差</h3><p>同一人往返过线算两人次。人群拥挤、遮挡、反光、逆光或手机晃动都会影响识别。先人工核对一小段，拥挤时可改用手动计数。</p>'+
-  '<h3>定时与记录</h3><p>倒计时到点自动结束，正计时由你结束。保持页面在前台，切换应用时会暂停。完成后可沿用设置再次采样，或在采样记录中导出 CSV。</p>'+
-  '<h3>离线使用</h3><p>首次使用请联网等待「离线就绪」，从桌面图标重新打开并断网试测。切到后台时采样自动暂停。</p>'+ 
+  '<h3>定时与记录</h3><p>倒计时到点自动结束，点时长中的「更多」可选正计时或自定义倒计时。开启连续采样后，每轮自动保存，直到手动结束或视频播完。暂停时间不计入采样。保持页面在前台，切换应用时会暂停。完成后可沿用设置再次采样，或在采样记录中导出 CSV。</p>'+
+  '<h3>离线使用</h3><p>首次使用请联网等待「离线就绪」，从桌面图标重新打开并断网试测。切到后台时采样自动暂停。</p>'+
   '<h3>数据保存</h3><p>画面在本机处理，不录制现场视频。采样记录保存在本机，清除数据或卸载前请先导出 CSV。</p>');

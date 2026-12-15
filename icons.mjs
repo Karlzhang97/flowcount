@@ -1,5 +1,8 @@
 // Lucide, see lucide-license.txt
 const paths={
+ "Gate": '<path d="M2 12h20M7 3v6m-3-3 3 3 3-3m7 15v-6m-3 3 3-3 3 3M7 15v6M17 3v6"/>',
+ "Zone": '<path d="M3 8V4a1 1 0 0 1 1-1h4m8 0h4a1 1 0 0 1 1 1v4m0 8v4a1 1 0 0 1-1 1h-4m-8 0H4a1 1 0 0 1-1-1v-4"/><circle cx="12" cy="10" r="2.4"/><path d="M7.5 17c.6-4.5 8.4-4.5 9 0"/>',
+ "ChevronDown": '<path d="m6 9 6 6 6-6"/>',
  "History": "<path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\"/><path d=\"M3 3v5h5\"/><path d=\"M12 7v5l4 2\"/>",
  "Smartphone": "<rect width=\"14\" height=\"20\" x=\"5\" y=\"2\" rx=\"2\" ry=\"2\"/><path d=\"M12 18h.01\"/>",
  "CircleHelp": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3\"/><path d=\"M12 17h.01\"/>",

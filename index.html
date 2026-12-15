@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#f6f8fc">
+  <meta name="theme-color" content="#ffffff">
   <meta name="description" content="手机摄像头实时统计双向过线人次和区域人数，按时采样，可导出记录。">
   <link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon192.png">
   <title>人流计数器 · FlowCount</title>
@@ -15,15 +15,14 @@
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
-  <div id="boot" style="padding:14px;background:#fff3ce;position:relative;z-index:20">正在启动人流计数器… 如长时间停在此处，请更新 浏览器。</div>
+  <div id="boot" style="padding:14px;background:#fff3ce;position:relative;z-index:20">正在启动人流计数器… 如长时间停在此处，请更新浏览器。</div>
   <header>
     <div class="wrap top">
-      <h1><img src="icon.png" style="border-radius:11px" width="38" height="38" alt="">人流计数器</h1>
-      <nav>
-        <button id="tune"><i data-i="SlidersHorizontal"></i>识别设置</button>
-        <button id="history" aria-label="采样记录"><i data-i="History"></i>采样记录</button>
-        <button id="offline" hidden>离线安装</button><button id="phone" hidden><i data-i="Smartphone"></i>手机使用</button>
-        <button id="help" aria-label="使用帮助"><i data-i="CircleHelp"></i><span>使用帮助</span></button>
+      <h1><img src="logo.svg" width="38" height="38" alt="">人流计数器</h1>
+      <nav aria-label="工具">
+        <button id="offline" hidden>离线安装</button>
+        <button id="history" aria-label="采样记录"><i data-i="History"></i><span>记录</span></button>
+        <button id="help" aria-label="使用帮助"><i data-i="CircleHelp"></i><span>帮助</span></button>
       </nav>
     </div>
   </header>
@@ -56,9 +55,14 @@
           </div>
         </div>
         <div class="toolbar">
-          <div class="hint"><i data-i="MousePointer2"></i><span id="hint">拖动端点调整计数线，也可在画面上重新划线</span></div>
-          <button id="reset"><i data-i="RotateCcw"></i>重置</button>
+          <div class="hint"><i data-i="Hand"></i><span id="hint">拖动端点调整计数线，也可在画面上重新划线</span></div>
+          <button id="reverse"><i data-i="ArrowDownUp"></i>对调进出</button>
+          <button id="reset" aria-label="重置范围" title="重置范围"><i data-i="RotateCcw"></i><span>重置</span></button>
         </div>
+      </div>
+      <div class="panel precheck" id="precheck" hidden>
+        <div><h3 id="seen">正在识别画面…</h3><p>可核对进出方向，试数不存档</p></div>
+        <button id="tryCount"><i data-i="Timer"></i>试数 30 秒</button>
       </div>
       <div class="panel meters">
         <div class="meter"><div><i data-i="UsersRound"></i><span id="mainLabel">累计人次</span></div><strong id="count">0</strong></div>
@@ -70,39 +74,45 @@
     </section>
     <aside class="panel settings">
       <div id="options">
-        <h2><i data-i="SlidersHorizontal"></i>采样设置</h2>
-        <section class="group">
-          <h3>计数方式</h3>
-          <div class="choices modes" id="mode">
-            <button value="line" aria-pressed="true"><i data-i="ScanLine"></i>过线计数</button>
-            <button value="area"><i data-i="Scan"></i>区域计数</button>
+        <div class="sectionHead"><h2>采样设置</h2><button id="tune"><i data-i="SlidersHorizontal"></i>识别调节</button></div>
+        <section id="modeGroup">
+          <div class="modes" id="mode" role="group" aria-label="计数方式">
+            <button value="line" aria-pressed="true"><i data-i="Gate"></i><span>过线计数<small>统计通过人次</small></span></button>
+            <button value="area"><i data-i="Zone"></i><span>区域计数<small>统计框内人数</small></span></button>
           </div>
-          <p id="modeText">行人穿过计数线时计数，往返各计一次。</p>
         </section>
-        <section class="group" id="profileGroup"><h3>识别模型</h3><div class="seg" id="profile"><button value="body" aria-pressed="true">常规 · 全身</button><button value="head" aria-pressed="false">密集 · 人头</button></div><p id="modelTip"></p></section>
-<section class="group" id="directions">
-          <h3>计数方向<button class="subtle" id="reverse"><i data-i="ArrowDownUp"></i>对调进出</button></h3>
-          <div class="seg" id="direction">
+        <section class="group" id="profileGroup">
+          <h3 id="profileTitle">识别目标</h3>
+          <div class="seg" id="profile" role="group" aria-labelledby="profileTitle">
+            <button value="body" aria-pressed="true">常规 · 全身</button><button value="head" aria-pressed="false">密集 · 人头</button>
+          </div><p id="modelTip"></p>
+        </section>
+        <section class="group" id="directions">
+          <h3 id="dirTitle">计数方向</h3>
+          <div class="seg" id="direction" role="group" aria-labelledby="dirTitle">
             <button value="both" aria-pressed="true">双向</button><button value="in">仅进入</button><button value="out">仅离开</button>
           </div>
         </section>
         <section class="group timer">
-          <h3>采样时长</h3>
-          <div class="seg" id="timer">
-            <button value="down" aria-pressed="true"><i data-i="Timer"></i>倒计时</button><button value="up"><i data-i="Stopwatch"></i>正计时</button>
-          </div>
-          <div class="choices" id="duration">
-            <button value="60">1 分钟</button><button value="300" aria-pressed="true">5 分钟</button><button value="600">10 分钟</button><button value="custom">自定义</button>
-          </div>
-          <p id="upText" hidden>从 00:00 开始计时，手动结束采样。</p>
+          <h3 id="durationTitle">采样时长</h3>
+          <div class="choices" id="duration" role="group" aria-labelledby="durationTitle">
+            <button value="60">1分</button><button value="300" aria-pressed="true">5分</button><button value="600">10分</button><button value="custom">更多</button>
+          </div><p id="upText" hidden>从 00:00 开始计时，手动结束。</p>
         </section>
-        <section class="group">
-          <div class="field"><i data-i="MapPin"></i><input id="place" aria-label="采样点位" placeholder="点位（选填，如展馆南门）" maxlength="40" autocomplete="off"></div>
+        <label id="repeatRow" class="switch"><span>连续采样</span><small id="repeatTip"></small><input id="repeat" type="checkbox" role="switch" aria-label="连续采样"></label>
+        <section class="field location">
+          <i data-i="MapPin"></i><input id="place" aria-label="采样点位" placeholder="点位名称（选填）" maxlength="40" autocomplete="off">
+          <button id="recent" hidden>最近点位<i data-i="ChevronDown"></i></button>
         </section>
       </div>
       <div id="session" hidden>
         <h2><i data-i="Activity"></i><span id="phase"></span></h2>
         <p id="note" role="status"></p>
+        <div id="audit" hidden>
+          <button class="primary" id="tally">人工计数 +1</button>
+          <div class="topline"><span>已点 <b id="marked">0</b> 人次</span><button id="unmark"><i data-i="Undo2"></i>撤销</button></div>
+        </div>
+        <div id="rounds" hidden></div>
         <dl id="info"></dl>
         <div id="activity"><h3 id="activityTitle"></h3><div id="events"></div></div>
       </div>
@@ -118,7 +128,7 @@
       </div>
     </aside>
   </main>
-  <footer class="wrap"><i data-i="ShieldCheck"></i>网页版 1.2 · 画面仅在本机处理，不保存视频</footer>
+  <footer class="wrap"><i data-i="ShieldCheck"></i>画面仅在本机处理，不保存视频</footer>
   <dialog id="modal" aria-labelledby="modalTitle">
     <div class="heading"><h2 id="modalTitle"></h2><button id="close" aria-label="关闭"><i data-i="X"></i></button></div>
     <div id="content"></div>

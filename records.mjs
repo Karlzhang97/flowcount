@@ -88,7 +88,7 @@ export function csv(records) {
   const rows = [[
     '开始时间', '采样点位', '来源', '计数方式', '计数方向', '计时方式', '设定时长(秒)',
     '实际时长(秒)', '过线人次', '进入人次', '离开人次', '区域累计轨迹数', '结束时人数',
-    '峰值人数', '平均人数', '结束原因','灵敏度','平均处理帧率','平均推理耗时(ms)','范围坐标','人工基准(过线或峰值)','绝对误差','相对误差','识别模型'
+    '峰值人数', '平均人数', '结束原因','灵敏度','平均处理帧率','平均推理耗时(ms)','范围坐标','人工基准(过线或峰值)','绝对误差','相对误差','识别模型','连续采样组','轮次','是否满时长','识别帧数'
   ]];
   for (const r of records) {
     const line = r.mode === 'line';
@@ -98,7 +98,7 @@ export function csv(records) {
       line ? directions[r.direction] : '', down ? '倒计时' : '正计时', down ? r.target : '',
       r.seconds, line ? r.total : '', line ? r.forward : '', line ? r.backward : '',
       line ? '' : r.total, line ? '' : r.current, line ? '' : r.peak, line ? '' : r.average, r.reason,
-      r.sensitivity,r.fps,r.ms,r.zone,r.truth,r.truth==null?'':Math.abs((line?r.total:r.peak)-r.truth),comparison(r),r.source==='manual'?'':r.head?(line?'人头':'人头四分区'):'全身'
+      r.sensitivity,r.fps,r.ms,r.zone,r.truth,r.truth==null?'':Math.abs((line?r.total:r.peak)-r.truth),comparison(r),r.source==='manual'?'':r.head?(line?'人头':'人头四分区'):'全身',r.batch,r.round,down?(r.seconds>=r.target?'是':'否'):'',r.frames
     ]);
   }
   return '\uFEFF' + rows.map(row => row.map(cell).join(',')).join('\r\n') + '\r\n';

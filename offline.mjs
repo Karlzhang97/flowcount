@@ -3,7 +3,7 @@ import {icon} from './icons.mjs';
 const button=document.getElementById('offline');
 const sw=navigator.serviceWorker;
 const standalone=()=>navigator.standalone||matchMedia('(display-mode: standalone)').matches;
-let promptInstall,checking=false;
+let promptInstall,checking=false,updateReady=false;
 const labels={loading:'准备离线',ready:'离线就绪',error:'离线未就绪'};
 function state(value){
   button.dataset.state=value;
@@ -15,7 +15,7 @@ function instructions(){
   const tip=status==='ready'?'本机已保存应用和两套识别模型。请开飞行模式，关闭应用后重新打开，试测一次。':
     status==='loading'?'首次准备约 61 MB。请保持联网，暂时不要关闭页面。':
     '请使用系统浏览器，检查网络和存储空间后重试。未就绪时请勿依赖断网启动。';
-  show('离线使用','<h3 id="offlineStatus">'+labels[status]+'</h3><p>'+tip+'</p>'+
+  show('离线使用',(updateReady?'<p class="delta">新版已准备好。结束采样后，关闭所有本应用窗口，再打开即可更新。无需清除网站数据。</p>':'')+'<h3 id="offlineStatus">'+labels[status]+'</h3><p>'+tip+'</p>'+
     (standalone()?'':'<h3>安装到手机桌面</h3><p>iPhone 请用 Safari，点分享，选择「添加到主屏幕」。安卓请用 Chrome，打开菜单，选择「安装应用」或「添加到主屏幕」。</p><p>安装后请联网从桌面图标打开一次，在那里确认「离线就绪」。</p>')+
     '<p>离线副本仅供本人在可信设备使用，可在无网络时打开。清理网站数据可能移除模型和记录，重要数据请先导出。</p>'+
     (promptInstall&&!standalone()?'<button id="installNow" class="primary">安装到桌面</button>':'')+
@@ -33,6 +33,10 @@ function verify(worker,repair){
     channel.port1.onmessage=e=>finish(e.data);
     worker.postMessage(repair?'repair':'verify',[channel.port2]);
   });
+}
+function pendingUpdate(){
+  updateReady=true;button.classList.add('newVersion');
+  if(document.querySelector('#modal[open] #offlineStatus'))instructions();
 }
 async function check(repair=false){
   if(checking)return;
@@ -57,6 +61,16 @@ async function check(repair=false){
         worker.addEventListener('statechange',change);
         change();
       });
+    }
+    const reg=await sw.getRegistration('./');
+    if(reg){
+      const watch=()=>{
+        const worker=reg.installing;
+        if(worker)worker.onstatechange=()=>{if(worker.state==='installed')pendingUpdate()};
+        if(reg.waiting)pendingUpdate();
+      };
+      reg.onupdatefound=watch;watch();
+      if(repair&&navigator.onLine)reg.update().catch(()=>{});
     }
     state(await verify(sw.controller,repair)?'ready':'error');
   }catch{state('error')}finally{checking=false}

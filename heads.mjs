@@ -4,11 +4,13 @@ export async function prepareHeads(){
   const worker=new Worker(new URL('./head-worker.mjs',import.meta.url),{type:'module'});
   let pending;
   function fail(e){
-    console.warn(e);worker.terminate();
+    if(e)console.warn(e);
+    worker.terminate();
     if(pending){clearTimeout(pending.timer);pending.reject(Error('Head inference failed'));pending=null}
   }
   worker.onerror=fail;
   worker.onmessage=({data})=>{
+    if(!pending)return;
     if(data.error)return fail(data.error);
     if(data.progress)return window.engineProgress('读取人头模型',data.progress,17973091);
     if(data.warmup)return window.engineProgress('初始化人头识别引擎');
@@ -50,7 +52,7 @@ export async function prepareHeads(){
     for(const b of all.sort((a,b)=>b.score-a.score))if(!keep.some(a=>same(a,b)))keep.push(b);
     return keep;
   };
-  detect.dispose=()=>worker.terminate();return detect;
+  detect.dispose=()=>fail();return detect;
 }
 
 // Avoid assigning hundreds of artificial identities to a stationary crowd.

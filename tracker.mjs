@@ -140,6 +140,15 @@ export class PeopleTracker {
     this.now = -Infinity;
   }
 
+  // Preserve identities, side of the gate, and motion between adjacent windows.
+  nextWindow() {
+    this.forward = this.backward = 0;
+    this.peak = this.total = this.mode === 'area' ? this.current : 0;
+    for (const t of this.tracks) {
+      if (this.mode === 'area') t.counted = t.inside && t.hits >= 2 && this.now - t.seen <= VISIBLE_MS;
+    }
+  }
+
   checkArea(t) {
     const { a, b } = this;
     const { x, y } = t.point;
