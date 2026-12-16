@@ -3,6 +3,8 @@
 <head>
   <meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self' blob:; connect-src 'self' blob: https://raw.githubusercontent.com/Karlzhang97/flowcount/936f00eadfab423bb413f1d11ae60a470e99c31d/bundles/; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="app-version" content="1.5.0">
+  <meta name="app-update" content="新增一键更新，保留离线模型和采样记录">
   <meta name="theme-color" content="#ffffff">
   <meta name="description" content="手机摄像头实时统计双向过线人次和区域人数，按时采样，可导出记录。">
   <link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon192.png">
@@ -26,6 +28,11 @@
       </nav>
     </div>
   </header>
+  <section id="updateBanner" class="wrap" aria-label="应用更新" hidden>
+    <div role="status"><strong id="updateTitle"></strong><span id="updateNote"></span></div>
+    <button id="laterUpdate">稍后</button>
+    <button id="applyUpdate">立即更新</button>
+  </section>
   <main class="wrap">
     <section class="monitor" aria-label="取景与统计">
       <div class="viewer panel">
@@ -132,7 +139,7 @@
       </div>
     </aside>
   </main>
-  <footer class="wrap"><i data-i="ShieldCheck"></i>画面仅在本机处理，不保存视频</footer>
+  <footer class="wrap"><i data-i="ShieldCheck"></i>画面仅在本机处理，不保存视频<button id="versionLink" aria-label="查看版本和检查更新"></button></footer>
   <dialog id="modal" aria-labelledby="modalTitle">
     <div class="heading"><h2 id="modalTitle"></h2><button id="close" aria-label="关闭"><i data-i="X"></i></button></div>
     <div id="content"></div>

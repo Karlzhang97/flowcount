@@ -75,6 +75,24 @@ async function hash(bytes){
   const data=await crypto.subtle.digest('SHA-256',bytes);
   return Array.from(new Uint8Array(data),v=>v.toString(16).padStart(2,'0')).join('');
 }
+function binary(data,path,hash){
+  const type=path.endsWith('.wasm')?'application/wasm':'application/octet-stream';
+  return new Response(data,{headers:{'Content-Type':type,'Content-Length':String(data.byteLength),'X-FlowCount-SHA256':hash}});
+}
+// The original cache used stable URLs. Label those entries once so future
+// releases can replace a single changed binary without touching the others.
+async function cachedFile(t){
+  const key=url(t.path);
+  const response=await store.match(key,{ignoreVary:true});
+  if(!response)return false;
+  const saved=response.headers.get('X-FlowCount-SHA256');
+  if(saved)return saved===t.hash;
+  const bytes=await response.arrayBuffer();
+  if(bytes.byteLength!==t.size||await hash(bytes)!==t.hash)return false;
+  // Quota pressure should never make a verified offline model unusable.
+  try{await store.put(key,binary(bytes,t.path,t.hash))}catch{}
+  return true;
+}
 // Use the same hash-pinned public files from this project's own GitHub repo.
 // Independent hosts get real chunks, avoiding duplicate bandwidth for a speed test.
 const mirror=root.href==='https://karlzhang97.github.io/flowcount/'&&compressed
@@ -129,8 +147,7 @@ async function readPart(p,profile){
       p.loaded+=value.byteLength;sample(profile,value.byteLength);publish();
     }
     if(p.loaded!==p.size||await hash(buf)!==p.hash)throw Error('Invalid package');
-    const type=p.path.endsWith('.wasm')?'application/wasm':'application/octet-stream';
-    await store.put(url(p.path),new Response(buf,{headers:{'Content-Type':type,'Content-Length':String(p.size)}}));
+    await store.put(url(p.path),binary(buf,p.path,p.hash));
     p.saved=true;
   }catch(e){
     if(mirror&&!p.preempt&&e.name!=='QuotaExceededError'){
@@ -171,8 +188,7 @@ async function assemble(t){
         bytes.set(buf,offset);offset+=buf.length;
       }
       if(offset!==t.size||await hash(bytes)!==t.hash)throw Error('Incorrect file hash');
-      const type=t.path.endsWith('.wasm')?'application/wasm':'application/octet-stream';
-      await store.put(url(t.path),new Response(bytes,{headers:{'Content-Type':type,'Content-Length':String(t.size)}}));
+      await store.put(url(t.path),binary(bytes,t.path,t.hash));
       for(const p of t.parts)await store.delete(url(p.path)).catch(()=>{});
     }
     t.ready=true;
@@ -206,11 +222,11 @@ async function inspect(){
   for(const t of tasks){
     if(t.error){t.error=null;for(const p of t.parts)p.attempts=0}
     if(t.packing||t.parts.some(p=>p.fetching))continue;
-    t.ready=!!await store.match(url(t.path),{ignoreVary:true});
+    t.ready=await cachedFile(t);
     if(t.ready)continue;
     for(const p of t.parts){
       p.loaded=p.attempts=0;
-      p.saved=!!await store.match(url(p.path));
+      p.saved=compressed&&!!await store.match(url(p.path));
     }
   }
   onlineReady=true;

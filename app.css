@@ -449,3 +449,23 @@ dialog dl{margin:18px 0}
 #rescan{min-height:44px;flex:none;color:#1855db;font-size:.83rem}
 #modelTip{line-height:1.55}
 @media(max-width:640px){#decision{font-size:.82rem} #rescan{font-size:.8rem}}
+
+#versionLink{color:var(--muted);min-height:36px;padding:0 6px;font-size:.78rem}
+body.active #versionLink,body:not([data-phase="idle"]) #updateBanner{display:none}
+#updateBanner,#updatePanel{background:#eaf2ff;border:1px solid #c8dcff;color:#163e88;
+  display:flex;align-items:center;padding:10px 13px;gap:10px;border-radius:14px}
+#updateBanner{margin-top:12px}
+#updatePanel{margin:6px 0 18px}
+#updateBanner>div,#updatePanel>div{flex:1;min-width:0;font-size:.92rem}
+#updateBanner span,#updatePanel span{display:block;font-size:.82rem;line-height:1.5;color:#395479;margin-top:2px}
+#updateBanner button,#updatePanel button{font-size:.86rem;border-radius:10px;min-height:42px;flex-shrink:0}
+#applyUpdate,#updatePanel button{padding:0 15px;background:var(--blue);color:white}
+#laterUpdate{padding:0 10px;color:#37557a}
+#updatePanel button[data-action="check"]{background:#fff;color:#184ed0;border:1px solid #c6dbff}
+@media(max-width:640px){
+  #updateBanner{margin-top:10px;padding:10px 12px;display:grid;grid-template-columns:1fr auto auto;gap:6px}
+  #updateBanner>div{grid-column:1/-1}
+  #laterUpdate{grid-column:2}
+  #updatePanel{padding:10px;gap:8px}
+  #updatePanel button{padding:0 10px}
+}

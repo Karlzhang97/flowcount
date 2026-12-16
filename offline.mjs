@@ -1,3 +1,4 @@
+import {connectUpdates,renderUpdates} from './updates.mjs';
 import {show} from './dialogs.mjs';
 import {icon} from './icons.mjs';
 import {estimate,meterText,prefer,readyFor,restore,status,subscribe} from './downloads.mjs';
@@ -5,7 +6,7 @@ const $=id=>document.getElementById(id);
 const button=$('offline');
 const sw=navigator.serviceWorker;
 const standalone=()=>navigator.standalone||matchMedia('(display-mode: standalone)').matches;
-let promptInstall,checking,updateReady=false,shellReady=false,early=false,selected='body';
+let promptInstall,checking,shellReady=false,early=false,selected='body';
 try{if(localStorage.getItem('flow.profile')==='head')selected='head'}catch{}
 prefer(selected);
 const labels={loading:'准备离线',ready:'离线就绪',error:'离线未就绪'};
@@ -36,12 +37,13 @@ function instructions(){
     phase==='loading'?'首次下载请保持联网，当前模式准备好就能先用。':
     '请用系统浏览器，检查网络与可用空间。准备完成前不要依赖离线启动。';
   const rows=['body','head'].map(p=>'<div class="package"><div class="topline"><b>'+title(p)+'</b><b id="percent-'+p+'"></b></div><progress id="bar-'+p+'" aria-label="'+title(p)+'下载进度" max="100" value="0"></progress><small id="estimate-'+p+'"></small></div>').join('');
-  show('离线使用',(updateReady?'<p class="delta">新版已准备好。结束采样后，关闭所有本应用窗口，再打开即可更新。无需清除网站数据。</p>':'')+
+  show('离线与更新','<div id="updatePanel" role="status"></div>'+
     '<h3 id="offlineStatus">'+labels[phase]+'</h3>'+(shellReady||early?'<div id="modelProgress">'+rows+'<p id="installDetails"></p></div>':'')+'<p>'+tip+'</p>'+
     (standalone()?'':'<h3>安装到手机桌面</h3><p>iPhone 请用 Safari，点分享，选择「添加到主屏幕」。安卓请用 Chrome，打开菜单，选择「安装应用」或「添加到主屏幕」。</p><p>安装后请联网从桌面图标打开一次，在那里确认「离线就绪」。</p>')+
     '<p>清理网站数据可能移除模型和记录，重要数据请先导出。</p>'+
     (promptInstall&&!standalone()?'<button id="installNow" class="primary">安装到桌面</button>':'')+
-    (phase!=='loading'?'<button id="verify" class="outline">'+(phase==='ready'?'重新检查':'重试离线准备')+'</button>':''));
+    (phase!=='loading'?'<button id="verify" class="outline">'+(phase==='ready'?'检查离线文件':'重试离线准备')+'</button>':''));
+  renderUpdates();
   if(shellReady||early)display();
   const install=$('installNow');
   if(install)install.onclick=async()=>{const p=promptInstall;promptInstall=null;await p.prompt();install.hidden=true};
@@ -56,10 +58,6 @@ function verify(worker,repair){
     channel.port1.onmessage=e=>finish(e.data);
     worker.postMessage(repair?'repair':'verify',[channel.port2]);
   });
-}
-function pendingUpdate(){
-  updateReady=true;button.classList.add('newVersion');
-  if($('modal').open&&$('offlineStatus'))instructions();
 }
 async function init(repair){
   state('loading');
@@ -93,13 +91,7 @@ async function init(repair){
         change();
       });
     }
-    const watch=()=>{
-      const worker=reg.installing;
-      if(worker)worker.onstatechange=()=>{if(worker.state==='installed')pendingUpdate()};
-      if(reg.waiting)pendingUpdate();
-    };
-    reg.onupdatefound=watch;watch();
-    if(repair&&navigator.onLine)reg.update().catch(()=>{});
+    connectUpdates(reg);
     if(!await verify(sw.controller,repair))throw Error('Incomplete shell');
     if(!await warm)await restore();
     early=false;shellReady=true;
@@ -138,6 +130,7 @@ export async function prepareProfile(head,show){
 }
 subscribe(display);
 button.hidden=false;button.onclick=instructions;
+$('versionLink').onclick=()=>{if(!button.disabled)instructions()};
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();promptInstall=e});
 window.addEventListener('appinstalled',()=>promptInstall=null);
 window.addEventListener('online',()=>{if(button.dataset.state==='error')check(true)});

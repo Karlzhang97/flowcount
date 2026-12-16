@@ -1,3 +1,4 @@
+import {renderUpdates} from './updates.mjs';
 import {warnBelowFps} from './selection.mjs';
 import {preferProfile} from './offline.mjs';
 import {estimate,meterText,status,subscribe} from './downloads.mjs';
@@ -220,6 +221,7 @@ function render(){
   show('perf',false);show('flash',false);
   $('tune').disabled=loading;
   document.body.dataset.phase=phase;
+  renderUpdates();
   document.body.dataset.source=source;
   document.body.dataset.model=live?(head?'head':'body'):'';
   show('reverse',!area()&&!active()&&!manual&&!loading);

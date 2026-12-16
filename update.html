@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'unsafe-inline'; object-src 'none'; base-uri 'none'">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#f2f5f9">
+  <link rel="icon" href="icon.png">
+  <title>应用更新 · 人流计数器</title>
+  <style>
+    *{box-sizing:border-box}
+    body{margin:0;background:#f2f5f9;color:#14233a;font:16px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",system-ui,sans-serif}
+    main{width:min(94%,420px);padding:24px;margin:12vh auto 0;background:white;border:1px solid #dfe6ef;border-radius:20px}
+    h1{display:flex;align-items:center;gap:10px;font-size:1.2rem;margin:0}
+    p,span{font-size:.9rem;color:#42546d}
+    #updatePanel{margin:18px 0 4px;padding:18px;background:#eef4ff;border-radius:14px;color:#163e88}
+    span{display:block;margin-top:4px}
+    a,button{display:block;width:100%;padding:12px;text-align:center;font:inherit;border-radius:12px;cursor:pointer}
+    button{border:none;margin-top:16px;background:#205cf3;color:white;font-weight:600}
+    button:disabled{opacity:.64}
+    a{color:#1855db;text-decoration:none}
+  </style>
+</head>
+<body id="updater">
+  <main>
+    <h1><img src="logo.svg" width="34" height="34" alt="">人流计数器</h1>
+    <p>请在平时使用的浏览器中打开。先结束采样，再更新应用。已保存的记录和模型会保留在本机。</p>
+    <div id="updatePanel" role="status">正在检查更新…</div>
+    <a href="./">返回计数器</a>
+  </main>
+  <script type="module" src="updates.mjs"></script>
+</body>
+</html>
