@@ -12,7 +12,7 @@ const meta=name=>html.match(new RegExp('<meta name="'+name+'" content="([^"]+)">
 const version=meta('app-version'),note=meta('app-update');
 if(!/^\d+\.\d+\.\d+$/.test(version)||!note)throw Error('Check release metadata in index.html');
 const files=['./','update.html','updates.mjs','app.css','app.mjs','offline.mjs','icons.mjs',
-  'dialogs.mjs','view.mjs','intervals.mjs','chooser.mjs','selection.mjs','tracker.mjs','records.mjs',
+  'dialogs.mjs','view.mjs','intervals.mjs','chooser.mjs','selection.mjs','tracker.mjs','records.mjs','quality.mjs',
   'asset-index.mjs','downloads.mjs','heads.mjs','head-worker.mjs','detector.mjs','inference.js',
   'logo.svg','hall.webp','icon.png','icon192.png','manifest.webmanifest','vision/vision_bundle.mjs',
   'vision/vision_wasm_internal.js','ort/ort.mjs','ort/ort-wasm-simd-threaded.mjs'];

@@ -16,10 +16,17 @@ function future(n){
   return {'index.html':changed,'sw.js':js.replace(current.version,versions[n]).replace(sha(html),sha(changed))};
 }
 const releases=[null,null,future(2),future(3),future(4)];
-const previous=new Map();
-for(const f of ['sw.js','app.css','app.mjs','index.html','downloads.mjs','offline.mjs']){
-  previous.set(f,execFileSync('git',['show','4533ee2:'+f],{cwd:root,windowsHide:true}));
+// Only serve files from the corresponding historical release. An old page
+// with a mix of current JavaScript modules isn't a valid cache migration test.
+function oldShell(ref){
+  const previous=new Map();
+  for(const f of ['sw.js','app.css','app.mjs','index.html','downloads.mjs','offline.mjs',
+    'records.mjs','dialogs.mjs','tracker.mjs','intervals.mjs','view.mjs','vision/vision_bundle.mjs']){
+    previous.set(f,execFileSync('git',['show',ref+':'+f],{cwd:root,windowsHide:true}));
+  }
+  return previous;
 }
+let previous=oldShell('4533ee2');
 const types={'.html':'text/html; charset=utf-8','.mjs':'text/javascript','.js':'text/javascript',
   '.css':'text/css','.svg':'image/svg+xml','.wasm':'application/wasm','.webmanifest':'application/manifest+json',
   '.png':'image/png','.webp':'image/webp'};
@@ -39,6 +46,34 @@ const server=http.createServer((req,res)=>{
   res.end((build===0&&previous.get(f))||releases[build]?.[f]||read(f));
 });
 const records='flowcount.records.v1';
+async function upgrade151(browser,url){
+  previous=oldShell('7d0ce4b');
+  build=0;transfers.length=0;
+  const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  const p=await context.newPage();
+  const ready=()=>p.waitForSelector('#offline[data-state=ready]',{timeout:30000});
+  await p.goto(url);await ready();
+  assert.equal(await p.innerText('#versionLink'),'v1.5.1');
+  await p.evaluate(async key=>{
+    await navigator.serviceWorker.ready;
+    localStorage.setItem(key,JSON.stringify([{id:'old',place:'展馆',started:1700000000000,total:4,mode:'line',source:'manual',direction:'both',seconds:300}]));
+  },records);
+  assert(transfers.length>0);transfers.length=0;
+  build=1;
+  await p.reload();
+  await p.waitForSelector('#updateBanner',{timeout:30000});
+  assert((await p.innerText('#updateTitle')).includes(current.version));
+  await p.locator('#applyUpdate').tap();
+  await p.waitForFunction(v=>document.querySelector('#versionLink')?.textContent==='v'+v,current.version);
+  await ready();await context.setOffline(true);await p.reload();await ready();
+  assert.equal(await p.innerText('#versionLink'),'v'+current.version);
+  assert.equal(await p.evaluate(key=>JSON.parse(localStorage.getItem(key))[0].total,records),4);
+  await p.locator('#primary').tap();await p.waitForSelector('#tryCount');
+  await p.waitForFunction(()=>document.querySelector('#seen')?.textContent.includes('识别到'));
+  assert.deepEqual(transfers,[]);
+  await context.close();
+  console.log('PASS 1.5.1 to',current.version,'startup banner, records, no model refetch, offline camera');
+}
 async function test(browser,url){
   const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
   const errors=[];
@@ -142,6 +177,7 @@ server.listen(0,'127.0.0.1',async()=>{
   try{
     browser=await chromium.launch({channel:'chrome',headless:true,args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
     await test(browser,'http://127.0.0.1:'+server.address().port+'/flowcount/');
+    await upgrade151(browser,'http://127.0.0.1:'+server.address().port+'/flowcount/');
   }catch(e){console.error(e);process.exitCode=1}
   finally{await browser?.close();server.close()}
 });

@@ -1,4 +1,4 @@
-import {warnBelowFps} from './selection.mjs';
+import {review,trialResult} from './quality.mjs';
 import {hasObservation,partial,comparable,volume,totals} from './intervals.mjs';
 import {icon} from './icons.mjs';
 import {cameraLabel,comparison,resultStatus} from './records.mjs';
@@ -87,19 +87,60 @@ function groupReport(rows,saved,again,back){
   const metric=!observed?'未识别':line?sum.total+' 人次':sum.peak+' 人';
   const period=sum.missing?'有效 '+lengthLabel(sum.validSeconds)+' / '+lengthLabel(sum.seconds):lengthLabel(sum.seconds);
   const list=rows.slice(-12),max=Math.max(1,...list.map(volume));
+  const flagged=rows.filter(item=>review(item)?.reasons.length).length;
   show(back?'连续采样详情':'连续采样完成',
     resultCard(line?'累计过线':'区域人数峰值',metric,
       point(r)+' · '+rows.length+' 轮 · '+period+(line||sum.average==null?'':' · 平均 '+sum.average+' 人'))+
     (observed&&line&&r.direction==='both'?'<div class="summaryStats"><div>进入<b>'+sum.forward+'</b></div><div>离开<b>'+sum.backward+'</b></div></div>':'')+
     (sum.missing?'<p class="error">'+sum.missing+' 轮未完成识别（—），已从统计中排除。</p>':'')+
     (sum.incomplete?'<p class="error">'+sum.incomplete+' 轮数据部分缺失，汇总仅包含已识别的结果。</p>':'')+
+    (flagged?'<p class="error">有 '+flagged+' 轮建议复核，点开对应轮次查看原因。</p>':'')+
     '<h3>每轮'+(line?'人次':'峰值')+(rows.length>12?'（最近 12 轮）':'')+(partial(rows.at(-1))?'<small>灰色为未满时长</small>':'')+'</h3>'+
     '<div class="bars" aria-label="分轮统计">'+list.map(item=>roundBar(item,max)).join('')+'</div>'+
     actionBar(!!back,saved,'本组')+
-    '<div id="roundList">'+rows.map((item,i)=>'<button class="roundLine" id="round-'+item.round+'" data-round="'+i+'"><span>第 '+item.round+' 轮<small>'+lengthLabel(item.seconds)+roundNote(item)+'</small></span><b>'+summary(item)+'</b>'+icon('ChevronDown')+'</button>').join('')+'</div>');
+    '<div id="roundList">'+rows.map((item,i)=>'<button class="roundLine" id="round-'+item.round+'" data-round="'+i+'"><span>第 '+item.round+' 轮<small>'+lengthLabel(item.seconds)+roundNote(item)+(review(item)?.reasons.length?' · 需复核':'')+'</small></span><b>'+summary(item)+'</b>'+icon('ChevronDown')+'</button>').join('')+'</div>');
   actionLinks(rows,back||(()=>{again();modal.close()}));
   for(const b of document.querySelectorAll('[data-round]'))b.onclick=()=>report(rows[b.dataset.round],true,saved,null,null,()=>groupReport(rows,saved,again,back));
   for(const b of document.querySelectorAll('[data-jump]'))b.onclick=()=>$('round-'+b.dataset.jump).click();
+}
+
+export function trialReport(audit,direction,elapsed,next,proceed){
+  const {seen,frames}=audit;
+  function display(truth){
+    const {result,tip}=trialResult({...audit,truth});
+    const error=frames&&truth>0?' · 偏差 '+(Math.abs(seen-truth)*100/truth).toFixed(1)+'%':'';
+    const undecided=truth==null&&frames>0;
+    show('试数结果',
+      '<div class="result"><span>'+direction+'过线 · '+elapsed+' · 未存档</span><h3>'+result+'</h3></div>'+
+      '<div class="summaryStats"><div>自动<b>'+(frames?seen:'—')+'</b></div><div>人工<b>'+(truth??'未核对')+'</b></div></div>'+
+      (undecided?'<button class="confirmZero" id="zeroTrial">确认本次无人通过</button>':'')+
+      (truth===0?'<button class="confirmZero" id="clearZero">撤销零人确认</button>':'')+
+      '<p class="trialTip">'+tip+'</p>'+
+      '<button class="primary" id="trialStart">开始正式采样 · '+next+'</button>'+
+      '<div class="trialActions"><button class="outline" id="previewAgain">调整机位</button><button class="outline" id="retryTrial">再试 30 秒</button></div>');
+    if(error)$('content').querySelector('.result h3').textContent+=error;
+    if(undecided)$('zeroTrial').onclick=()=>display(0);
+    if(truth===0)$('clearZero').onclick=()=>display(null);
+    $('previewAgain').onclick=()=>modal.close();
+    $('retryTrial').onclick=()=>{modal.close();proceed(true)};
+    $('trialStart').onclick=()=>{modal.close();proceed(false)};
+  }
+  display(audit.truth);
+}
+
+function qualityCard(r){
+  const summary=review(r);
+  if(!summary)return '';
+  const {level,movement,reasons}=summary;
+  const indicators=[];
+  if(movement)indicators.push(movement==='无法判断'?'机位稳定性待确认':'机位'+movement);
+  if(r.fps!=null&&r.frames)indicators.push(escape(r.fps)+' 帧/秒');
+  if(Number.isFinite(r.coveredSeconds)&&r.frames)indicators.push('覆盖约 '+escape(+r.coveredSeconds.toFixed(2))+' 秒');
+  else if(r.observedSeconds!=null&&r.frames)indicators.push('有效观测 '+escape(r.observedSeconds)+' 秒');
+  return '<div class="qualityCard'+(reasons.length?' caution':'')+'"><div class="topline"><b>采样检查</b><strong>'+level+'</strong></div>'+
+    (indicators.length?'<div>'+indicators.join(' · ')+'</div>':'')+
+    (reasons.length?'<div>'+escape(reasons.join('。'))+'。</div>':'')+
+    (r.coveredSeconds!=null&&r.frames?'<details><summary>覆盖时长如何计算</summary>累加本轮相邻识别帧的时间差，排除暂停和超过 1 秒的间隔。机位按抽查画面的背景变化估计。两项均不能保证计数准确。</details>':'')+'</div>';
 }
 
 export function report(r,fromHistory=false,saved=true,rows,again,parent){
@@ -118,11 +159,11 @@ export function report(r,fromHistory=false,saved=true,rows,again,parent){
   const values=line?[['进入',r.direction==='out'?'—':r.forward],['离开',r.direction==='in'?'—':r.backward]]:[['结束时',r.current],['平均',r.average]];
   const detailsText=values.map(([k,v])=>'<div>'+k+'<b>'+(observed?escape(v??'—'):'—')+'</b></div>').join('');
   const canReuse=fromHistory&&document.body.dataset.phase==='idle'&&!parent;
-  const low=r.source==='camera'&&line&&r.fps<warnBelowFps(r.head)&&r.frames>0;
+
   show(parent?'第 '+r.round+' 轮':fromHistory?'采样详情':'采样完成',
     resultCard(line?'累计过线':'区域人数峰值',escape(metric),point(r)+' · '+lengthLabel(r.seconds)+(partial(r)?' · 未满时长':''))+
     '<div class="summaryStats">'+detailsText+'</div>'+comparisonText(r)+
-    (!observed?'<p class="error">本轮没有完成识别，不能据此判断人数为零。</p>':r.incomplete?'<p class="error">本轮数据部分缺失，仅展示已识别的结果。</p>':low?'<p class="error">处理速度偏低，快速过线可能漏计。</p>':'')+
+    qualityCard(r)+
     (parent?'':actionBar(fromHistory,saved,'本次'))+
     (parent?'<button class="outline" id="again">返回本组</button>':'')+
     (canReuse?'<button class="outline" id="reuse">套用此设置</button>':'')+
@@ -182,10 +223,11 @@ function historyList(){
 }
 $('history').onclick=()=>{filters={site:null,mode:''};historyList()};
 $('help').onclick=()=>show('使用帮助',
-  '<h3>先试数 30 秒</h3><p>过线模式打开摄像头后，点「试数 30 秒」。按设定方向，每通过一人点一次 +1，对照自动结果。试数不会进入正式采样记录。</p>'+
+  '<h3>先试数 30 秒</h3><p>过线模式打开摄像头后，点「试数 30 秒」。按设定方向，每通过一人点一次 +1，对照自动结果。没有人通过时可以在结果页确认零人。试数不存档，正式采样从零开始。</p>'+
   '<h3>连续采样</h3><p>如需每 5 分钟留一条记录，选 5 分钟并打开「连续采样」。历史详情可套用点位、计数范围和时长。请确认手机方向和机位与上次一致。</p>'+
 
   '<h3>自动选模型</h3><p>先把手机固定好，对准通道。两套模型就绪后，预览会用同一批画面对比全身与人头。画面没人、换了机位或人流变化时，点「重新判断」。也可以直接选全身或人头。开始采样后模型保持不变。</p>'+
+  '<h3>取景提醒</h3><p>相机过线模式每秒最多抽查两次，提示镜头移动、行人偏小、重叠或线位偏离。背景太暗或缺少纹理时可能无法判断。提示不会改变计数。</p>'+
   '<h3>在门口数人流</h3><p>横跨通道划线，看清两侧。全身模式让脚点穿过绿带，人头模式让头部中心穿过绿带。切换后请核对线位和进出箭头。</p>'+
   '<h3>防止徘徊重复计数</h3><p>从绿带一侧完整穿到另一侧才计数。在带内来回走、踩线后退回都不计。穿过后需走开一段距离，才会再次计数。连续采样换轮时沿用同一条轨迹。</p>'+
   '<h3>在展位数人数</h3><p>切换到「区域计数」，拖动四角改变范围，拖动框内可移动。全身模式按脚点、人头模式按头部中心判断是否在场，结束后查看峰值、平均和结束时人数。</p>'+

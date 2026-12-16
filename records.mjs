@@ -1,4 +1,5 @@
 import {validDuration,hasObservation,normalizeResult,volume} from './intervals.mjs';
+import {review} from './quality.mjs';
 
 const storageKey = 'flowcount.records.v1';
 
@@ -101,11 +102,13 @@ export function csv(records) {
     '开始时间', '采样点位', '来源', '计数方式', '计数方向', '计时方式', '设定时长(秒)',
     '实际时长(秒)', '过线人次', '进入人次', '离开人次', '区域累计轨迹数', '结束时人数',
     '峰值人数', '平均人数', '结束原因','灵敏度','平均处理帧率','平均推理耗时(ms)','范围坐标','人工基准(过线或峰值)','绝对误差','相对误差','识别模型','连续采样组','轮次','是否满时长','识别帧数','识别模式','选择依据','过线规则',
-    '数据状态','有效时长(秒)','摄像头朝向','画面宽高比','模型标识'
+    '数据状态','有效时长(秒)','摄像头朝向','画面宽高比','模型标识',
+    '采样检查','复核原因','覆盖估计(秒)','机位稳定性','画面抽查次数','移动提示样本数'
   ]];
   for (const row of records) {
     const r=normalizeResult({...row});
     const valid=hasObservation(r);
+    const check=review(r);
     const line = r.mode === 'line';
     const down = r.timer === 'down';
     rows.push([
@@ -116,7 +119,8 @@ export function csv(records) {
       r.sensitivity,r.fps,r.ms,r.zone,r.truth,r.truth==null||!valid?'':Math.abs(volume(r)-r.truth),comparison(r),r.source==='manual'?'':r.head?(line?'人头':'人头四分区'):'全身',r.batch,r.round,down?(r.seconds>=r.target?'是':'否'):'',r.frames,
       r.selection==='auto'?'自动':r.selection?'指定模型':'',r.selection==='auto'?r.modelReason:'',
       r.gate==='band-v1'?'双边界确认':line&&r.source!=='manual'?'单线':'',
-      resultStatus(r),validDuration(r),cameraLabel(r),r.aspectRatio,r.modelHash
+      resultStatus(r),validDuration(r),cameraLabel(r),r.aspectRatio,r.modelHash,
+      check?.level,check?.reasons.join('。'),r.coveredSeconds,check?.movement,r.quality?.samples,r.quality?.moving
     ]);
   }
   return '\uFEFF' + rows.map(row => row.map(cell).join(',')).join('\r\n') + '\r\n';

@@ -76,7 +76,10 @@ for(const row of data.slice(0,2)){
   assert.equal(row[7],'30');
 }
 assert.equal(data[0][20],'12');
-assert.deepEqual(data[0].slice(33),['后置','1.7778','body-a']);
+assert.deepEqual(data[0].slice(33,36),['后置','1.7778','body-a']);
+assert.equal(data[0][36],'未识别');
+assert.equal(data[2][36],'');
+assert.equal(data[5][39],'');
 for(const row of data.slice(2,4))assert.deepEqual(row.slice(8,11),['0','0','0']);
 assert.deepEqual(data[4].slice(11,15),['12','8','14','10']);
 assert.equal(data[5][8],'7');

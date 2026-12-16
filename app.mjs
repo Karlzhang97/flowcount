@@ -1,5 +1,7 @@
 import {renderUpdates} from './updates.mjs';
 import {warnBelowFps} from './selection.mjs';
+import {CameraCheck,advice} from './quality.mjs';
+import {trialReport} from './dialogs.mjs';
 import {preferProfile} from './offline.mjs';
 import {estimate,meterText,status,subscribe} from './downloads.mjs';
 import {headCount} from './heads.mjs';
@@ -26,6 +28,7 @@ let seq=0,revision=0,busy=false,lastScan=0,lastMedia=-1,lastSeen=0,wake;
 // One detector call can be in flight. Hold that window until its observation
 // is committed, including when a pause/stop is requested during inference.
 let capture=null;
+const checkView=new CameraCheck();
 let data=blank(),tracker,session,batch,selectedFile,events=[],undo=[],showBoxes=true;
 const view=new View(message=>{
   if(!active())resetPreview();
@@ -151,6 +154,9 @@ function choice(id,value){
 }
 function resetPreview(){
   revision++;
+  checkView.reset();
+  set('advice','完整穿过绿带才计数');
+  $('precheck').dataset.level='checking';
   data=blank();
   view.mode=opt.mode;
   view.direction=opt.direction;
@@ -251,6 +257,7 @@ function render(){
   show('flip',source==='camera'&&phase==='ready');
   show('reset',view.editable);
   set('hint',hint());
+  $('hint').parentElement.dataset.alert='false';
   $('status').dataset.state=phase;
   $('status').lastElementChild.textContent=loading?'准备中':running?'采样中':phase==='paused'?'已暂停':phase==='ready'?(source==='camera'?'实时预览':'视频预览'):sourceName();
   if(live&&phase==='ready')$('status').lastElementChild.textContent=(source==='file'?'视频':'预览')+' · '+(head?'人头':'全身');
@@ -551,21 +558,25 @@ $('tally').onclick=()=>mark(1);
 $('unmark').onclick=()=>mark(-1);
 function endAudit(reason){
   const {options,taps}=trial,s=Math.min(30,elapsed()),seen=count();
-  const fps=session.frames*1000/Math.max(1,session.wall);
-  const diff=seen-taps;
-  const result=!session.frames?'未完成识别，请重新试数':!taps?'没有人工计数，暂时无法比较':diff?'自动比人工'+(diff>0?'多 ':'少 ')+Math.abs(diff)+' 人次':'本次自动与人工计数一致';
-  const tip=fps<warnBelowFps(head)?'处理速度较低，快速通过可能漏计。建议先用手机录像，再导入视频。':diff||!taps?'请核对方向，调整计数线，确保行人在两侧都能被看到。':'单次结果仅供参考，人群密度变化后可重新试数。';
+  const audit={seen,frames:session.frames,head,incomplete:session.incomplete,truth:taps||null,
+    fps:session.frames*1000/Math.max(1,session.wall),moving:checkView.stats.moving>=2};
   release();view.paths.clear();trial=session=batch=null;
   Object.assign(opt,options);
   if(reason!=='手动结束'&&reason!=='倒计时结束'){exit('试数中断，'+reason);return}
   phase='ready';configure();
   video.play().catch(()=>{if(phase==='ready'&&source==='camera')exit('请重新打开摄像头')});
-  dialog('试数结果','<div class="result"><span>'+directions[opt.direction]+'过线 · '+formatTime(s)+' · 未存档</span><h3>'+result+'</h3></div><div class="summaryStats"><div>自动<b>'+seen+'</b></div><div>人工<b>'+taps+'</b></div></div><p>'+tip+'</p><button class="primary" id="previewAgain">返回预览</button><button class="outline" id="retryTrial">再试 30 秒</button>');
-  $('previewAgain').onclick=()=>$('modal').close();
-  $('retryTrial').onclick=()=>{$('modal').close();beginAudit()};
+  const token=seq;
+  const next=down()?duration(opt.target)+(opt.repeat?' / 轮':''):'正计时';
+  trialReport(audit,directions[opt.direction],formatTime(s),next,retry=>{
+    if(seq!==token||phase!=='ready'||source!=='camera'||document.hidden||!stream?.active){
+      toast('摄像头不可用，请重新打开');return;
+    }
+    if(retry)beginAudit();else start();
+  });
 }
 function start(){
   warn();revision++;undo=[];events=[];data=blank();
+  checkView.reset();
   view.cancelDrag();
   tracker=new PeopleTracker(view.config);
   session={started:Date.now(),place:$('place').value.trim(),held:0,since:performance.now(),last:0,sum:0,observed:0,areaReady:false,videoTime:0,frames:0,cost:0,wall:0};
@@ -582,6 +593,7 @@ function resume(){
     // File time is frozen while paused. Its next frame belongs to the same tracks.
     if(source==='camera'){
       tracker.clearTracks();view.paths.clear();
+      checkView.interrupt();session.previousCapture=null;
       session.areaReady=false;session.waitingForBody=false;
     }
     view.tracks=[];lastFrame=0;
@@ -651,6 +663,10 @@ function saveWindow(reason,s){
     row.fps=session.wall?+(session.frames*1000/session.wall).toFixed(1):0;
     row.ms=session.frames?Math.round(session.cost/session.frames):0;
     row.frames=session.frames;
+    if(source==='camera'&&!area()){
+      row.quality={...checkView.stats};
+      row.coveredSeconds=+Math.min(s,session.covered||0).toFixed(3);
+    }
     if(source==='camera')row.facing=stream?.getVideoTracks()[0]?.getSettings?.().facingMode||facing;
     row.modelHash=assets.find(a=>a.path===(head?'vision/head.onnx':'vision/efficientdet.tflite'))?.hash.slice(0,12);
     row.aspectRatio=session.aspectRatio;
@@ -671,6 +687,7 @@ function rollover(s){
   session.since+=size*1000-session.held*1000;
   session.incomplete=false;
   session.observed=0;
+  checkView.reset();session.previousCapture=null;session.covered=0;
   session.held=session.sum=session.last=session.frames=session.cost=session.wall=0;
   if(source!=='file')lastFrame=session.since;
   tracker.nextWindow();
@@ -733,6 +750,19 @@ setInterval(()=>{
   tick();
 },160);
 
+function checkCamera(boxes,elapsedMs){
+  const code=checkView.update(video,boxes,view.zone,head,lastSeen,elapsedMs);
+  const alert=['line','crowd','moving','changed','small','slow'].includes(code);
+  if(phase==='ready'){
+    set('advice',advice(code,head));
+    const level=alert?'warn':code==='clear'?'ok':'checking';
+    if($('precheck').dataset.level!==level)$('precheck').dataset.level=level;
+  }else if(phase==='running'){
+    set('hint',alert?advice(code,head):hint());
+    const node=$('hint').parentElement;
+    if(node.dataset.alert!==String(alert))node.dataset.alert=String(alert);
+  }
+}
 async function scan(now){
   requestAnimationFrame(scan);
   if(busy||!auto()||!detect||!['ready','running'].includes(phase)||document.hidden||video.readyState<2||video.seeking)return;
@@ -755,6 +785,11 @@ async function scan(now){
     lastSeen=performance.now();
     if(phase==='running'||frame?.pause){
       const s=frame?frame.at:tick();if(!active())return;
+      if(frame&&!area()){
+        const delta=s-session.previousCapture;
+        if(session.previousCapture!=null&&delta>0&&delta<=1)session.covered=(session.covered||0)+delta;
+        session.previousCapture=s;
+      }
       session.frames++;session.cost+=lastSeen-before;
       session.wall+=Math.max(lastSeen-before,lastSeen-lastFrame);lastFrame=lastSeen;
       if(!frame?.pause&&!trial&&source==='camera'&&!area()&&session.frames>=4){set('note',session.frames*1000/session.wall<warnBelowFps(head)?'处理低于 '+warnBelowFps(head)+' 帧/秒，快速过线可能漏计。可先录像，再导入采样。':head?'固定机位，确保头部清晰可见。':'固定机位，确保行人脚部清晰入镜。')}
@@ -787,6 +822,10 @@ async function scan(now){
       if(source==='camera'&&!area())set('seen','当前画面识别到 '+detections.length+' 人');
     }
     view.draw();
+    if(source==='camera'&&!area()){
+      // Optional hints must never interrupt capture or change its result.
+      try{checkCamera(detections,lastSeen-before)}catch{checkView.interrupt()}
+    }
     // Decode at fixed video-time offsets. Slow phones take longer but do not skip people.
     if(stepping){
       const end=Math.min(video.duration,down()&&!opt.repeat?opt.target:Infinity);

@@ -78,6 +78,23 @@ body.active #progress{background:#e8effe}
 #progress div{height:100%;background:var(--blue);transition:width .16s}
 .precheck{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:18px 24px;min-height:104px}
 .precheck p{margin-top:3px}
+.previewCheck{min-width:0}
+.previewCheck h3{display:flex;align-items:center;gap:7px}
+.previewCheck h3:before{content:"";width:8px;height:8px;flex:none;border-radius:50%;background:#8c9bb1}
+.precheck[data-level=ok] h3:before{background:var(--green)}
+.precheck[data-level=warn] h3:before{background:#ce650f}
+.precheck[data-level=warn] #advice{color:#90420a;font-weight:550}
+.qualityCard{margin:0 0 14px;border-radius:13px;padding:12px 14px;background:#eaf7f3;color:#155749;font-size:.87rem;line-height:1.6}
+.qualityCard.caution{background:#fff4e4;color:#84420e}
+.qualityCard .topline{margin-bottom:4px}
+.qualityCard strong{font-size:.82rem}
+.qualityCard details{margin-top:5px;font-size:.79rem}
+.qualityCard summary{cursor:pointer}
+.confirmZero{width:100%;min-height:44px;margin:0 0 12px;border-radius:12px;color:var(--blue);background:var(--tint);font-weight:600}
+.trialActions{display:flex;gap:10px}
+.trialActions button{flex:1}
+#content .trialTip{margin:0 0 4px;font-size:.9rem;color:var(--text)}
+.hint[data-alert=true]{color:#92440d;font-weight:550}
 .precheck button{flex:none;min-height:44px;padding:0 15px;color:var(--blue);background:var(--tint);border-radius:12px;font-size:.94rem;font-weight:600}
 #unmark{min-height:42px;color:var(--blue)}
 #tally{height:65px;font-size:1.18rem}
