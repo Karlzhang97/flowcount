@@ -1,6 +1,7 @@
 // All geometry is in normalized, uncropped video coordinates.
 const VISIBLE_MS = 320;
 const RETAIN_MS = 1500;
+const MAX_HALF_WIDTH = .05;
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const foot = box => ({ x: box.x + box.w / 2, y: box.y + (box.head ? .5 : .94) * box.h });
 
@@ -14,10 +15,42 @@ export function gateBand({ a, b }) {
   const cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
   const margin = Math.min(nx ? Math.min(cx, 1 - cx) / Math.abs(nx) : Infinity,
                           ny ? Math.min(cy, 1 - cy) / Math.abs(ny) : Infinity);
-  const halfWidth = clamp(margin / 4, .012, .05);
+  const halfWidth = clamp(margin / 4, .012, MAX_HALF_WIDTH);
   const offset = (p, d) => ({x:p.x + d * nx, y:p.y + d * ny});
   const edge = d => ({a:offset(a, d), b:offset(b, d)});
   return {negative:edge(-halfWidth), positive:edge(halfWidth), halfWidth, nx, ny, length};
+}
+
+// Apply only when editing or restoring a line, never while tracking. Leave
+// room on BOTH sides for the re-arm distance used by checkLine(). Margins
+// follow the normal: a horizontal gate can still span the entire width.
+export function fitGate(line) {
+  const band = gateBand(line);
+  if (!band) return line; // The editor discards a collapsed drag on release.
+  const {a,b} = line;
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const fit = clearance => {
+    const x = clearance * Math.abs(band.nx), y = clearance * Math.abs(band.ny);
+    // Saved zones have four decimal places. Tolerate angle changes from
+    // rounding, but never allow the re-arm boundary to leave the frame.
+    const minX = Math.max(2*band.halfWidth*Math.abs(band.nx), x-.0005);
+    const minY = Math.max(2*band.halfWidth*Math.abs(band.ny), y-.0005);
+    if ([a,b].every(p => Math.min(p.x,1-p.x) >= minX && Math.min(p.y,1-p.y) >= minY)) return line;
+    // Translate the gate intact. Shorten uniformly only when a diagonal is
+    // too long to fit, preserving the angle and the selected direction.
+    const scale = Math.min(1, dx ? (1-2*x)/Math.abs(dx) : 1, dy ? (1-2*y)/Math.abs(dy) : 1);
+    const halfX = dx * scale / 2, halfY = dy * scale / 2;
+    const center = (mid,margin) => clamp(mid, margin, 1-margin);
+    const cx = center((a.x+b.x)/2, x+Math.abs(halfX));
+    const cy = center((a.y+b.y)/2, y+Math.abs(halfY));
+    return {a:{x:cx-halfX,y:cy-halfY}, b:{x:cx+halfX,y:cy+halfY}};
+  };
+  const reserve = width => Math.max(.08, 2*width+.005);
+  const clearance = reserve(band.halfWidth);
+  const adjusted = fit(clearance);
+  // Moving a sloped line inward can also widen its band.
+  if (adjusted!==line && reserve(gateBand(adjusted).halfWidth) > clearance+.0001) return fit(reserve(MAX_HALF_WIDTH));
+  return adjusted;
 }
 
 // A sampled step may jump across the whole band. Clip it to the two boundary

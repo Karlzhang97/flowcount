@@ -1,7 +1,7 @@
 import {warnBelowFps} from './selection.mjs';
-import {partial,comparable,volume,totals} from './intervals.mjs';
+import {hasObservation,partial,comparable,volume,totals} from './intervals.mjs';
 import {icon} from './icons.mjs';
-import {comparison} from './records.mjs';
+import {cameraLabel,comparison,resultStatus} from './records.mjs';
 import {createStore, dateLabel, formatTime, csv, summary} from './records.mjs';
 const $=id=>document.getElementById(id);
 const modal=$('modal');
@@ -56,10 +56,11 @@ const lengthLabel=s=>s>0&&s<1?'不足 1 秒':formatTime(s);
 const sub=r=>dateLabel(r.started).slice(5,16)+' · '+lengthLabel(r.seconds);
 const batchRows=r=>records.list().filter(x=>x.batch===r.batch).reverse();
 function comparisonText(r){
+  if(!hasObservation(r)||r.incomplete)return '';
   const last=records.list().find(item=>comparable(r,item));
   if(!last)return '';
   const diff=volume(r)-volume(last);
-  return '<div class="delta">较同点位上次'+(r.mode==='area'?'峰值':'')+(diff===0?'持平':(diff>0?'多 ':'少 ')+Math.abs(diff)+(r.mode==='area'?' 人':' 人次'))+'<small>'+sub(last)+'</small></div>';
+  return '<div class="delta">较同点位同条件上次'+(r.mode==='area'?'峰值':'')+(diff===0?'持平':(diff>0?'多 ':'少 ')+Math.abs(diff)+(r.mode==='area'?' 人':' 人次'))+'<small>'+sub(last)+'</small></div>';
 }
 function resultCard(label,value,context){
   return '<div class="result"><span>'+label+'</span><strong>'+value+'</strong><small>'+context+'</small></div>';
@@ -72,19 +73,30 @@ function actionLinks(rows,back){
   $('again').onclick=back;
   $('download').onclick=()=>download(rows);
 }
+function roundNote(r){
+  return (partial(r)?' · 未满时长':'')+(r.incomplete&&hasObservation(r)?' · 部分缺失':'');
+}
+function roundBar(item,max){
+  const value=volume(item);
+  const height=value==null?0:Math.max(2,Math.round(68*value/max));
+  return '<button data-jump="'+item.round+'" aria-label="第 '+item.round+' 轮，'+summary(item)+'"><b>'+(value??'—')+'</b><i class="'+(partial(item)?'partial':'')+'" style="height:'+height+'px"></i><small>'+item.round+'</small></button>';
+}
 function groupReport(rows,saved,again,back){
   const r=rows[0],sum=totals(rows),line=r.mode==='line';
-  const missing=rows.filter(item=>item.frames===0).length;
+  const observed=sum.missing<rows.length;
+  const metric=!observed?'未识别':line?sum.total+' 人次':sum.peak+' 人';
+  const period=sum.missing?'有效 '+lengthLabel(sum.validSeconds)+' / '+lengthLabel(sum.seconds):lengthLabel(sum.seconds);
   const list=rows.slice(-12),max=Math.max(1,...list.map(volume));
   show(back?'连续采样详情':'连续采样完成',
-    resultCard(line?'累计过线':'区域人数峰值',line?sum.total+' 人次':sum.peak+' 人',
-      point(r)+' · '+rows.length+' 轮 · '+lengthLabel(sum.seconds)+(line?'':' · 平均 '+sum.average+' 人'))+
-    (line&&r.direction==='both'?'<div class="summaryStats"><div>进入<b>'+sum.forward+'</b></div><div>离开<b>'+sum.backward+'</b></div></div>':'')+
-    (missing?'<p class="error">有 '+missing+' 轮没有完成识别，结果可能不完整。</p>':'')+
+    resultCard(line?'累计过线':'区域人数峰值',metric,
+      point(r)+' · '+rows.length+' 轮 · '+period+(line||sum.average==null?'':' · 平均 '+sum.average+' 人'))+
+    (observed&&line&&r.direction==='both'?'<div class="summaryStats"><div>进入<b>'+sum.forward+'</b></div><div>离开<b>'+sum.backward+'</b></div></div>':'')+
+    (sum.missing?'<p class="error">'+sum.missing+' 轮未完成识别（—），已从统计中排除。</p>':'')+
+    (sum.incomplete?'<p class="error">'+sum.incomplete+' 轮数据部分缺失，汇总仅包含已识别的结果。</p>':'')+
     '<h3>每轮'+(line?'人次':'峰值')+(rows.length>12?'（最近 12 轮）':'')+(partial(rows.at(-1))?'<small>灰色为未满时长</small>':'')+'</h3>'+
-    '<div class="bars" aria-label="分轮统计">'+list.map(item=>'<button data-jump="'+item.round+'" aria-label="第 '+item.round+' 轮，'+summary(item)+'"><b>'+volume(item)+'</b><i class="'+(partial(item)?'partial':'')+'" style="height:'+Math.max(2,Math.round(68*volume(item)/max))+'px"></i><small>'+item.round+'</small></button>').join('')+'</div>'+
+    '<div class="bars" aria-label="分轮统计">'+list.map(item=>roundBar(item,max)).join('')+'</div>'+
     actionBar(!!back,saved,'本组')+
-    '<div id="roundList">'+rows.map((item,i)=>'<button class="roundLine" id="round-'+item.round+'" data-round="'+i+'"><span>第 '+item.round+' 轮<small>'+lengthLabel(item.seconds)+(partial(item)?' · 未满时长':'')+'</small></span><b>'+summary(item)+'</b>'+icon('ChevronDown')+'</button>').join('')+'</div>');
+    '<div id="roundList">'+rows.map((item,i)=>'<button class="roundLine" id="round-'+item.round+'" data-round="'+i+'"><span>第 '+item.round+' 轮<small>'+lengthLabel(item.seconds)+roundNote(item)+'</small></span><b>'+summary(item)+'</b>'+icon('ChevronDown')+'</button>').join('')+'</div>');
   actionLinks(rows,back||(()=>{again();modal.close()}));
   for(const b of document.querySelectorAll('[data-round]'))b.onclick=()=>report(rows[b.dataset.round],true,saved,null,null,()=>groupReport(rows,saved,again,back));
   for(const b of document.querySelectorAll('[data-jump]'))b.onclick=()=>$('round-'+b.dataset.jump).click();
@@ -93,29 +105,34 @@ function groupReport(rows,saved,again,back){
 export function report(r,fromHistory=false,saved=true,rows,again,parent){
   if(rows&&r.batch)return groupReport(rows,saved,again);
   const line=r.mode==='line';
-  const metric=line?r.total+' 人次':r.peak+' 人';
+  const observed=hasObservation(r);
+  const metric=!observed?'未识别':line?r.total+' 人次':r.peak+' 人';
   const pairs=[['开始时间',dateLabel(r.started)],['采样来源',sources[r.source]],['计数方式',method(r)],['结束原因',r.reason]];
+  if(r.source!=='manual')pairs.push(['数据状态',resultStatus(r)]);
+  if(observed&&r.observedSeconds!=null)pairs.push(['有效观测',r.observedSeconds+' 秒']);
+  if(cameraLabel(r))pairs.push(['摄像头',cameraLabel(r)]);
   if(r.gate==='band-v1')pairs.push(['防徘徊','双边界确认']);
   if(r.selection==='auto'&&r.modelReason)pairs.push(['自动选择依据',r.modelReason]);
-  if(r.sensitivity)pairs.push(['灵敏度',r.sensitivity],['平均处理速度',r.fps+' 帧/秒 · '+r.ms+' ms/帧']);
+  if(r.sensitivity)pairs.push(['灵敏度',r.sensitivity]);
+  if(observed&&r.fps!=null&&r.ms!=null)pairs.push(['平均处理速度',r.fps+' 帧/秒 · '+r.ms+' ms/帧']);
   const values=line?[['进入',r.direction==='out'?'—':r.forward],['离开',r.direction==='in'?'—':r.backward]]:[['结束时',r.current],['平均',r.average]];
-  const detailsText=values.map(([k,v])=>'<div>'+k+'<b>'+v+'</b></div>').join('');
+  const detailsText=values.map(([k,v])=>'<div>'+k+'<b>'+(observed?escape(v??'—'):'—')+'</b></div>').join('');
   const canReuse=fromHistory&&document.body.dataset.phase==='idle'&&!parent;
   const low=r.source==='camera'&&line&&r.fps<warnBelowFps(r.head)&&r.frames>0;
   show(parent?'第 '+r.round+' 轮':fromHistory?'采样详情':'采样完成',
     resultCard(line?'累计过线':'区域人数峰值',escape(metric),point(r)+' · '+lengthLabel(r.seconds)+(partial(r)?' · 未满时长':''))+
     '<div class="summaryStats">'+detailsText+'</div>'+comparisonText(r)+
-    (r.frames===0?'<p class="error">本轮没有完成识别，不能据此判断人数为零。</p>':low?'<p class="error">处理速度偏低，快速过线可能漏计。</p>':'')+
+    (!observed?'<p class="error">本轮没有完成识别，不能据此判断人数为零。</p>':r.incomplete?'<p class="error">本轮数据部分缺失，仅展示已识别的结果。</p>':low?'<p class="error">处理速度偏低，快速过线可能漏计。</p>':'')+
     (parent?'':actionBar(fromHistory,saved,'本次'))+
     (parent?'<button class="outline" id="again">返回本组</button>':'')+
     (canReuse?'<button class="outline" id="reuse">套用此设置</button>':'')+
     (r.batch&&fromHistory&&!parent?'<button id="groupReport" class="outline">查看整组采样</button>':'')+
     '<dl>'+details(pairs)+'</dl>'+
     (r.source==='manual'?'':'<label class="field"><span>人工'+(line?'人次':'峰值')+'</span><input type="number" step="1" min="0" inputmode="numeric" id="truth" placeholder="选填，核对误差"></label><p id="errorRate"></p>')+
-    (line?'':'<p>按'+(r.head?'头部中心':'脚点')+'统计框内人数。不同轮的峰值不能相加。</p>')+
+    (line?'':'<p>按'+(r.head?'头部中心':'脚点')+'统计框内人数。平均值按有效观测时长计算，不同轮的峰值不能相加。</p>')+
     (parent?'<button class="outline" id="download">导出本轮 CSV</button>':''));
   if($('truth')){
-    const compare=()=>$('errorRate').textContent=r.truth==null?'':'绝对误差 '+Math.abs(volume(r)-r.truth)+'，相对误差 '+comparison(r);
+    const compare=()=>$('errorRate').textContent=r.truth==null?'':!observed?'已记录人工基准，本轮无识别结果可供比较。':'绝对误差 '+Math.abs(volume(r)-r.truth)+'，相对误差 '+comparison(r);
     $('truth').value=r.truth??'';compare();
     $('truth').oninput=()=>{
       const input=$('truth');
@@ -153,7 +170,7 @@ function historyList(){
     filters={site:sites[$('siteFilter').value]??null,mode:$('modeFilter').value};
     const rows=all.filter(r=>(filters.site==null||filters.site===r.place)&&(!filters.mode||filters.mode===r.mode));
     $('matching').innerHTML='<div class="listTop"><small>共 '+rows.length+' 条 · 仅本机</small><button id="all" '+(!rows.length?'disabled':'')+'>'+icon('Download')+(rows.length===all.length?'导出全部':'导出筛选')+' CSV</button></div>'+
-      (rows.length?rows.map(r=>'<div class="historyItem"><button><span><b>'+point(r)+'</b><small>'+sub(r)+'</small><small>'+method(r)+(r.round?' · 第 '+r.round+' 轮':'')+(partial(r)?' · 未满':'')+'</small></span><strong>'+summary(r)+'</strong></button><button aria-label="删除记录">'+icon('Trash2')+'</button></div>').join(''):'<p>暂无匹配记录，请更换筛选条件。</p>');
+      (rows.length?rows.map(r=>'<div class="historyItem"><button><span><b>'+point(r)+'</b><small>'+sub(r)+'</small><small>'+method(r)+(r.round?' · 第 '+r.round+' 轮':'')+roundNote(r)+'</small></span><strong>'+summary(r)+'</strong></button><button aria-label="删除记录">'+icon('Trash2')+'</button></div>').join(''):'<p>暂无匹配记录，请更换筛选条件。</p>');
     $('all').onclick=()=>download(rows);
     document.querySelectorAll('.historyItem').forEach((item,i)=>{
       item.children[0].onclick=()=>report(rows[i],true);

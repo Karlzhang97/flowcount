@@ -6,18 +6,41 @@ export function duration(seconds) {
   return (seconds>=60?Math.floor(seconds/60)+' 分 ':'')+seconds%60+' 秒';
 }
 
+// Older records have no frame count. A known zero means no observation,
+// except for manual counts, where an empty round is a legitimate zero.
+export const hasObservation = row => row.source==='manual' || (row.frames!==0 && row.observedSeconds!==0);
+export const validDuration = row => hasObservation(row)?row.observedSeconds??row.seconds:0;
+
+export function normalizeResult(row) {
+  if (!hasObservation(row)) {
+    row.total=row.forward=row.backward=row.current=row.peak=row.average=null;
+  }
+  return row;
+}
+
 export function volume(row) {
+  if (!hasObservation(row)) return null;
   return row.mode==='line'?row.total:row.peak;
 }
 
 export function totals(rows) {
-  const seconds=rows.reduce((s,r)=>s+r.seconds,0);
-  const total=rows.reduce((n,r)=>n+(r.total||0),0);
-  const peak=rows.reduce((n,r)=>Math.max(n,r.peak||0),0);
-  const average=seconds?rows.reduce((s,r)=>s+r.average*r.seconds,0)/seconds:0;
-  const forward=rows.reduce((n,r)=>n+(r.forward||0),0);
-  const backward=rows.reduce((n,r)=>n+(r.backward||0),0);
-  return {seconds,total,peak,forward,backward,average:+average.toFixed(1)};
+  let seconds=0,validSeconds=0,missing=0,incomplete=0;
+  let total=0,peak=0,weighted=0,forward=0,backward=0;
+  for (const r of rows) {
+    seconds+=r.seconds;
+    if (!hasObservation(r)) {missing++;continue}
+    if (r.incomplete) incomplete++;
+    const span=validDuration(r);
+    validSeconds+=span;
+    total+=r.total||0;
+    peak=Math.max(peak,r.peak||0);
+    weighted+=(r.average||0)*span;
+    forward+=r.forward||0;
+    backward+=r.backward||0;
+  }
+  if(missing===rows.length) total=peak=forward=backward=null;
+  const average=validSeconds?+(weighted/validSeconds).toFixed(1):null;
+  return {seconds,validSeconds,missing,incomplete,total,peak,forward,backward,average};
 }
 
 export const partial=row=>row.timer==='down'&&row.seconds<row.target;
@@ -29,8 +52,12 @@ export function comparable(r,other){
   return !!r.place && r.place===other.place && r.mode===other.mode &&
     (r.mode==='area'||(r.direction===other.direction&&r.gate===other.gate)) &&
     r.source===other.source && !!r.head===!!other.head &&
+    (r.source==='manual'||(r.sensitivity===other.sensitivity&&
+      (r.source!=='camera'||r.facing===other.facing)&&
+      r.aspectRatio===other.aspectRatio&&r.modelHash===other.modelHash)) &&
     r.started>other.started && !partial(r) && !partial(other) &&
-    r.frames!==0 && other.frames!==0 && r.seconds===other.seconds &&
+    hasObservation(r) && hasObservation(other) && !r.incomplete && !other.incomplete &&
+    r.seconds===other.seconds &&
     zoneKey(r.zone)===zoneKey(other.zone);
 }
 

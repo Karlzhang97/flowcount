@@ -1,4 +1,4 @@
-import {gateBand} from './tracker.mjs';
+import {gateBand,fitGate} from './tracker.mjs';
 const $ = id => document.getElementById(id);
 const canvas=$('overlay'),frame=$('frame'),screen=$('screen'),ctx=canvas.getContext('2d');
 const stillBoxes = [
@@ -30,6 +30,20 @@ export class View {
   }
   get zone(){return this.points[this.mode];}
   get config(){return {mode:this.mode,...this.zone};}
+  applyZone(mode,zone){
+    this.cancelDrag();
+    const fitted=mode==='line'?fitGate(zone):zone;
+    this.points[mode]=fitted;
+    if(mode==='line')this.customLine=true;
+    return fitted!==zone;
+  }
+  cancelDrag(){
+    const d=this.drag;
+    if(!d)return;
+    this.drag=null;
+    this.points[d.mode]={a:d.a,b:d.b};
+    this.draw();
+  }
   suggestLine(head){
     if(this.customLine)return;
     const previous=this.points.line,line=defaults('line',head);
@@ -86,17 +100,21 @@ export class View {
       if(this.mode==='area'){a=p;b=d.corners[(d.index+2)%4]}
       else {a=d.index===0?p:d.a;b=d.index===1?p:d.b}
     }else{a=d.p;b=p}
-    this.points[this.mode]={a,b};this.draw();
+    const zone={a,b};
+    this.points[this.mode]=d.mode==='line'?fitGate(zone):zone;
+    d.adjusted=this.points[this.mode]!==zone;
+    this.draw();
   }
   end(e,cancel=false){
     const d=this.drag;if(!d||e.pointerId!==d.id)return;
     this.drag=null;
     const {a,b}=this.points[d.mode];
-    if(cancel||!this.editable||dist(this.px(a),this.px(b))<36||(d.mode==='area'&&(Math.abs(a.x-b.x)*this.w<28||Math.abs(a.y-b.y)*this.h<28))){
+    if(cancel||!this.editable||d.mode!==this.mode||dist(this.px(a),this.px(b))<36||(d.mode==='area'&&(Math.abs(a.x-b.x)*this.w<28||Math.abs(a.y-b.y)*this.h<28))){
       this.points[d.mode]={a:d.a,b:d.b};
+      d.adjusted=false;
     }else if(d.mode==='line'&&(dist(a,d.a)+dist(b,d.b))>.001)this.customLine=true;
     this.draw();
-    this.onEdit();
+    this.onEdit(d.adjusted?'计数线太靠边，已向内调整，请核对位置':'');
   }
   draw(){
     const {w,h}=this;
@@ -174,11 +192,25 @@ export class View {
     }
     if(line&&dist(a,b)>40){
       const angle=Math.atan2(b.y-a.y,b.x-a.x);
-      for(const side of [1,-1]){
-        if(this.direction===(side===1?'out':'in')) continue;
-        const radius=gap+(small?15:20), x=(a.x+b.x)/2-Math.sin(angle)*side*radius, y=(a.y+b.y)/2+Math.cos(angle)*side*radius;
-        if(y<12||y>h-12||x<24||x>w-24)continue;
-        ctx.save();ctx.translate(x,y);ctx.scale(small?.83:1,small?.83:1);
+      const c=Math.cos(angle),s=Math.sin(angle),cx=(a.x+b.x)/2,cy=(a.y+b.y)/2;
+      const scale=Math.min(small?.83:1,w/145,h/80);
+      const hw=31*scale+2,hh=14*scale+2;
+      const radius=gap+Math.abs(s)*hw+Math.abs(c)*hh+2;
+      const labels=[1,-1].filter(side=>this.direction!==(side===1?'out':'in'))
+        .map(side=>({side,x:cx-s*side*radius,y:cy+c*side*radius}));
+      // At the edge, keep both direction arrows visible by placing them
+      // together on the roomier side, parallel to the line.
+      if(labels.some(({x,y})=>x<hw||x>w-hw||y<hh||y>h-hh)){
+        const side=(w/2-cx)*(-s)+(h/2-cy)*c>=0?1:-1;
+        const step=labels.length===2?Math.min(hw/Math.abs(c),hh/Math.abs(s)):0;
+        const dx=c*step,dy=s*step,mx=hw+Math.abs(dx),my=hh+Math.abs(dy);
+        for(const label of labels){
+          label.x=clamp(cx-s*side*radius,mx,w-mx)+label.side*dx;
+          label.y=clamp(cy+c*side*radius,my,h-my)+label.side*dy;
+        }
+      }
+      for(const {x,y,side} of labels){
+        ctx.save();ctx.translate(x,y);ctx.scale(scale,scale);
         ctx.fillStyle='#0a192de0';ctx.beginPath();
         if(ctx.roundRect)ctx.roundRect(-31,-14,62,28,8);else ctx.rect(-31,-14,62,28);
         ctx.fill();ctx.textBaseline='middle';ctx.font='500 14px system-ui,sans-serif';ctx.fillStyle='white';ctx.fillText(side===1?'进入':'离开',-6,0);

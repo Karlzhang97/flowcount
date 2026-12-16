@@ -8,7 +8,8 @@ import {View} from './view.mjs';
 import {PeopleTracker} from './tracker.mjs';
 import {chooseDetector} from './chooser.mjs';
 import {show as dialog} from './dialogs.mjs';
-import {duration,parseZone} from './intervals.mjs';
+import {assets} from './asset-index.mjs';
+import {duration,parseZone,normalizeResult} from './intervals.mjs';
 import {formatTime,summary} from './records.mjs';
 import {escape,method,toast,records,customDuration,details,directions,sources,report} from './dialogs.mjs';
 
@@ -22,8 +23,14 @@ const opt={mode:'line',timer:'down',target:300,direction:'both',repeat:false};
 const blank=()=>({forward:0,backward:0,current:0,total:0,peak:0});
 let phase='idle',source='',stream=null,fileURL='',facing='environment',detect;
 let seq=0,revision=0,busy=false,lastScan=0,lastMedia=-1,lastSeen=0,wake;
+// One detector call can be in flight. Hold that window until its observation
+// is committed, including when a pause/stop is requested during inference.
+let capture=null;
 let data=blank(),tracker,session,batch,selectedFile,events=[],undo=[],showBoxes=true;
-const view=new View(()=>{if(!active())resetPreview()});
+const view=new View(message=>{
+  if(!active())resetPreview();
+  if(message)toast(message);
+});
 const lab={threshold:17,ids:true,trails:true,perf:true};
 view.lab=lab;
 let head=false,trial=null,profile='auto',decision=null,preparation=null;
@@ -92,7 +99,7 @@ function applySettings(r){
   opt.repeat=!!r.repeat && down();
   $('place').value=r.place;
   const zone=parseZone(r.zone,r.mode);
-  if(zone){view.points[r.mode]=zone;if(r.mode==='line')view.customLine=true}
+  const adjusted=zone&&view.applyZone(r.mode,zone);
   if(r.source!=='manual'){
     profile=r.selection==='auto'?'auto':r.head?'head':'body';
     useModel(!!r.head);preferProfile(head);
@@ -100,7 +107,7 @@ function applySettings(r){
     facing=r.facing==='user'?'user':'environment';
   }
   configure();
-  toast(zone?'已套用设置，请核对机位和范围':'已套用设置，请核对范围');
+  toast(adjusted?'原线太靠边，已向内调整，请核对范围':zone?'已套用设置，请核对机位和范围':'已套用设置，请核对范围');
 }
 function selectSite() {
   const sites=recentSites();
@@ -236,6 +243,7 @@ function render(){
   show('manualPad',manual);show('loading',loading);show('status',!manual);
   const preview=source==='camera'&&phase==='ready'&&!area();
   show('precheck',preview);
+  if(area())set('mainLabel',phase==='ready'?'预览人数':'当前人数');
   document.querySelector('.meters').hidden=preview;
   show('audit',!!trial);show('activity',!trial);
   if(trial)refreshAudit();
@@ -281,15 +289,29 @@ function render(){
   view.resize();
 
 }
+function inZone(t){
+  const {a,b}=view.zone;
+  const x=t.x+t.w/2,y=t.y+t.h*(t.head ? .5 : .94);
+  return (x-a.x)*(x-b.x)<=0&&(y-a.y)*(y-b.y)<=0;
+}
 function meters(s){
   const clock=formatTime(down()?Math.ceil(opt.target-s):s);
   set('clock',clock);$('clock').classList.toggle('long',clock.length>5);
+  $('progress').firstElementChild.style.width=down()?Math.min(100,100*s/opt.target)+'%':'0';
+  if(area()&&(phase==='ready'||(active()&&!session.areaReady))){
+    set('count','—');set('nIn','—');set('nOut','—');
+    return;
+  }
   set('count',String(count()));
   set('nIn',area()?String(data.peak):opt.direction==='out'?'—':String(data.forward));
   set('nOut',area()?String(average(s)):opt.direction==='in'?'—':String(data.backward));
-  $('progress').firstElementChild.style.width=down()?Math.min(100,100*s/opt.target)+'%':'0';
 }
-function average(s){return s&&session?Number((session.sum/s).toFixed(1)):0}
+function average(s){
+  if(!s||!session)return 0;
+  const extra=Math.max(0,s-session.last);
+  const duration=area()?session.observed+extra:s;
+  return duration?+((session.sum+data.current*extra)/duration).toFixed(1):0;
+}
 function drawEvents(){
   $('events').innerHTML=events.length?events.slice(0,6).map(e=>'<div class="topline"><span>'+formatTime(e.t)+'</span><span>'+e.text+'</span></div>').join(''):'<p>等待'+(area()?'行人进入区域':'行人通过')+'…</p>';
 }
@@ -442,11 +464,18 @@ $('primary').onclick=()=>{
 };
 $('secondary').onclick=()=>{
   if(!active())return exit();
-  if(trial)return finish('手动结束');
-  const resumeAfter=phase==='running';
-  if(resumeAfter)pause('已暂停，等待确认。');
+  if(trial){
+    if(phase==='running')return pause('正在结束试数…',()=>finish('手动结束'));
+    return finish('手动结束');
+  }
+  if(phase==='running')return pause('已暂停，等待确认。',()=>confirmEnd(true));
+  confirmEnd(false);
+};
+function confirmEnd(resumeAfter){
   if(!active())return;
-  dialog(opt.repeat?'结束连续采样？':'结束并保存本轮？','<p>'+(opt.repeat?'已完成 '+batch.rows.length+' 轮，本轮将按实际时长保存。<br>':'')+'已采样 '+formatTime(elapsed())+'，'+(area()?'峰值 '+data.peak+' 人':'累计 '+count()+' 人次')+'。</p><button class="primary" id="saveRound">结束并保存</button><button class="outline" id="keepRound">'+(resumeAfter?'继续采样':'保持暂停')+'</button>');
+  const pending=auto()&&(!session.frames||(area()&&session.observed<.0005));
+  const result=pending?'本轮未完成识别':area()?'峰值 '+data.peak+' 人':'累计 '+count()+' 人次';
+  dialog(opt.repeat?'结束连续采样？':'结束并保存本轮？','<p>'+(opt.repeat?'已完成 '+batch.rows.length+' 轮，本轮将按实际时长保存。<br>':'')+'已采样 '+formatTime(elapsed())+'，'+result+'。</p><button class="primary" id="saveRound">结束并保存</button><button class="outline" id="keepRound">'+(resumeAfter?'继续采样':'保持暂停')+'</button>');
   let save=false;
   $('modal').addEventListener('close',()=>{
     if(!active())return;
@@ -465,16 +494,31 @@ async function keepAwake(){
 function release(){wake?.release().catch(()=>{});wake=null}
 function elapsed(){
   if(!session)return 0;
+  if(capture?.pause)return capture.pause.at;
   if(phase!=='running')return session.held;
   return source==='file'?session.videoTime-batch.offset:session.held+(performance.now()-session.since)/1000;
 }
 function integrate(s){
-  session.sum+=data.current*Math.max(0,s-session.last);
+  if(session.areaReady){
+    const span=Math.max(0,s-session.last);
+    session.observed+=span;
+    session.sum+=data.current*span;
+  }
   session.last=s;
 }
-function tick(){
+function tick(s=elapsed()){
   if(phase!=='running')return elapsed();
-  let s=elapsed();
+  if(capture){
+    // Keep the clock live, but integrate occupancy only to the capture time.
+    const due=down()&&s>=opt.target;
+    meters(due?opt.target:s);
+    if(due&&!capture.pause)set('note','正在处理本轮最后一帧…');
+    return s;
+  }
+  return advance(s);
+}
+// Settle through the last capture, even if the display is already paused.
+function advance(s){
   if(opt.repeat)while(s>=opt.target)s=rollover(s);
   if(down()&&s>=opt.target){finish('倒计时结束');return opt.target}
   integrate(s);meters(s);
@@ -500,7 +544,7 @@ $('tryCount').onclick=()=>{
 };
 function mark(step){
   if(!trial||phase!=='running')return;
-  tick();if(!trial)return;
+  if(tick()>=opt.target||!trial)return;
   trial.taps=Math.max(0,trial.taps+step);refreshAudit();
 }
 $('tally').onclick=()=>mark(1);
@@ -522,8 +566,10 @@ function endAudit(reason){
 }
 function start(){
   warn();revision++;undo=[];events=[];data=blank();
+  view.cancelDrag();
   tracker=new PeopleTracker(view.config);
-  session={started:Date.now(),place:$('place').value.trim(),held:0,since:performance.now(),last:0,sum:0,videoTime:0,frames:0,cost:0,wall:0};
+  session={started:Date.now(),place:$('place').value.trim(),held:0,since:performance.now(),last:0,sum:0,observed:0,areaReady:false,videoTime:0,frames:0,cost:0,wall:0};
+  if(auto()&&video.videoHeight)session.aspectRatio=+(video.videoWidth/video.videoHeight).toFixed(4);
   batch={id:String(session.started)+'-'+Math.random().toString(36).slice(2,8),start:session.started,offset:0,rows:[],saved:true};
   if(source==='file')video.currentTime=0;
   phase='paused';resume();
@@ -533,20 +579,47 @@ function resume(){
   if(document.hidden || (source==='camera'&&!stream))return;
   phase='running';revision++;lastMedia=-1;
   if(auto()){
-    tracker.clearTracks();view.tracks=[];view.paths.clear();lastFrame=0;
+    // File time is frozen while paused. Its next frame belongs to the same tracks.
+    if(source==='camera'){
+      tracker.clearTracks();view.paths.clear();
+      session.areaReady=false;session.waitingForBody=false;
+    }
+    view.tracks=[];lastFrame=0;
     if(source==='camera'&&stream)video.play().catch(()=>{if(phase==='running')pause('播放被中断，请点击继续采样。')});
   }
   session.since=lastFrame=lastSeen=performance.now();
   set('note',source==='file'?'按视频时间逐帧采样，视频结束时自动结算。':source==='camera'?(head?'固定机位，确保头部清晰可见。':'保持手机固定，并让行人的脚部清晰入镜。'):'每通过一人，点按对应方向。');
   render();keepAwake();tick();
 }
-function pause(reason='暂停期间不计时、不计数。'){
+function pause(reason='暂停期间不计时、不计数。',after){
   if(phase!=='running')return;
-  const s=tick();
-  if(phase!=='running')return;
+  const at=elapsed();
+  if(capture){
+    if(!capture.pause){
+      capture.pause={at,reason,after};
+      phase='paused';session.held=at;
+      video.pause();release();zoom(false);render();
+      $('primary').disabled=$('secondary').disabled=true;
+      if(trial)$('tally').disabled=$('unmark').disabled=true;
+      set('note','已暂停，正在处理最后一帧…');
+    }
+    return;
+  }
+  pauseAt({at,reason,after});
+}
+function pauseAt({at,reason,after}){
+  const s=advance(at);
+  if(!active())return;
   session.held=s;phase='paused';revision++;
   if(auto())video.pause();
   release();set('note',reason);zoom(false);render();
+  after?.();
+}
+function settleCapture(frame){
+  if(capture!==frame)return;
+  capture=null;
+  if(frame.pause)pauseAt(frame.pause);
+  else tick();
 }
 function roundInfo(){
   const n=batch.rows.length;
@@ -578,9 +651,14 @@ function saveWindow(reason,s){
     row.fps=session.wall?+(session.frames*1000/session.wall).toFixed(1):0;
     row.ms=session.frames?Math.round(session.cost/session.frames):0;
     row.frames=session.frames;
-    if(source==='camera')row.facing=facing;
+    if(source==='camera')row.facing=stream?.getVideoTracks()[0]?.getSettings?.().facingMode||facing;
+    row.modelHash=assets.find(a=>a.path===(head?'vision/head.onnx':'vision/efficientdet.tflite'))?.hash.slice(0,12);
+    row.aspectRatio=session.aspectRatio;
+    if(session.incomplete)row.incomplete=true;
+    if(area())row.observedSeconds=+(session.observed.toFixed(3));
     row.zone=[stored.a,stored.b].map(p=>[p.x,p.y].map(n=>n.toFixed(4)).join(',')).join(' / ');
   }
+  normalizeResult(row);
   batch.rows.push(row);
   batch.saved=records.add(row)&&batch.saved;
 }
@@ -591,19 +669,25 @@ function rollover(s){
   const left=Math.max(0,s-size);
   session.started=source==='file'?batch.start+batch.offset*1000:Math.round(Date.now()-left*1000);
   session.since+=size*1000-session.held*1000;
+  session.incomplete=false;
+  session.observed=0;
   session.held=session.sum=session.last=session.frames=session.cost=session.wall=0;
   if(source!=='file')lastFrame=session.since;
   tracker.nextWindow();
   data={...blank(),current:data.current,peak:area()?data.current:0,total:area()?(head?null:tracker.total):0};
   events=[];undo=[];$('undo').disabled=true;
   drawEvents();roundInfo();
+  if(source==='camera')set('note',head&&area()?'四分区精扫较慢，画面标记会延迟。请固定机位。':'请保持手机固定，连续采样中。');
   toast(batch.saved?'第 '+batch.rows.length+' 轮已保存 · '+summary(batch.rows.at(-1)):'记录暂存于内存，请结束并导出');
   return left;
 }
 function finish(reason){
   if(!active())return;
+  const stopTime=elapsed();
+  // Page closure or device loss can interrupt a frame even while paused.
+  if(capture){session.incomplete=true;capture=null}
   if(trial)return endAudit(reason);
-  let s=elapsed();
+  let s=stopTime;
   if(opt.repeat)while(s>opt.target) s=rollover(s);
   s=Math.min(s,down()?opt.target:Infinity);
   if(s>=0.001||!batch.rows.length||(!area()&&count())||session.frames)saveWindow(reason,s);
@@ -634,7 +718,16 @@ document.addEventListener('visibilitychange',()=>{
 });
 window.addEventListener('pagehide',()=>{if(active())finish('页面关闭');else if(source)exit()});
 setInterval(()=>{
-  if(phase==='running'&&auto()&&performance.now()-lastSeen>(head&&area()?15000:4000)){
+  const limit=head&&area()?15000:4000;
+  if(capture&&performance.now()-capture.started>limit){
+    // Never wait indefinitely for a stalled worker. Reject its eventual reply.
+    const frame=capture;
+    revision++;
+    session.incomplete=true;
+    settleCapture(frame);
+    if(phase==='running')pause('识别超时，部分数据缺失，请检查后继续。');
+  }else if(!capture&&phase==='running'&&auto()&&performance.now()-lastSeen>limit){
+    session.incomplete=true;
     pause('视频或识别已停顿，请检查画面再继续。');
   }
   tick();
@@ -646,6 +739,13 @@ async function scan(now){
   const stepping=phase==='running'&&source==='file';
   const mediaTime=video.currentTime;
   if(!stepping&&(now-lastScan<(phase==='running'?80:185)||mediaTime===lastMedia))return;
+  let frame;
+  if(phase==='running'&&source==='camera'){
+    const started=performance.now();
+    const at=tick();
+    if(phase!=='running')return;
+    frame=capture={at,started};
+  }
   const check=revision;
   busy=true;lastScan=now;lastMedia=mediaTime;
   try{
@@ -653,18 +753,24 @@ async function scan(now){
     const detections=(await detect(video,head&&area())).filter(b=>b.score>=lab.threshold/100);
     if(check!==revision)return;
     lastSeen=performance.now();
-    if(phase==='running'){
-      const s=tick();if(phase!=='running')return;
+    if(phase==='running'||frame?.pause){
+      const s=frame?frame.at:tick();if(!active())return;
       session.frames++;session.cost+=lastSeen-before;
       session.wall+=Math.max(lastSeen-before,lastSeen-lastFrame);lastFrame=lastSeen;
-      if(!trial&&source==='camera'&&!area()&&session.frames>=4){set('note',session.frames*1000/session.wall<warnBelowFps(head)?'处理低于 '+warnBelowFps(head)+' 帧/秒，快速过线可能漏计。可先录像，再导入采样。':head?'固定机位，确保头部清晰可见。':'固定机位，确保行人脚部清晰入镜。')}
-      if(head&&area()&&source==='camera')set('note','四分区精扫较慢，画面标记会延迟。请固定机位。');
+      if(!frame?.pause&&!trial&&source==='camera'&&!area()&&session.frames>=4){set('note',session.frames*1000/session.wall<warnBelowFps(head)?'处理低于 '+warnBelowFps(head)+' 帧/秒，快速过线可能漏计。可先录像，再导入采样。':head?'固定机位，确保头部清晰可见。':'固定机位，确保行人脚部清晰入镜。')}
+      if(!frame?.pause&&head&&area()&&source==='camera')set('note','四分区精扫较慢，画面标记会延迟。请固定机位。');
       if(lab.perf){
         set('perf',(session.frames*1000/Math.max(1,session.wall)).toFixed(1)+' 帧/秒 · '+Math.round(lastSeen-before)+' ms');
         show('perf',true);
       }
       const prev=data;
-      data=head&&area()?headCount(detections,view.config,data.peak):tracker.update(detections,source==='file'?mediaTime*1000:now);
+      data=head&&area()?headCount(detections,view.config,data.peak):tracker.update(detections,source==='file'?mediaTime*1000:frame.started);
+      // Never treat camera startup as an empty region. Body tracking requires
+      // a second observation to confirm a new person, even in a still scene.
+      if(area()&&!session.areaReady){
+        session.areaReady=head||session.waitingForBody||data.current>0||!detections.some(inZone);
+        session.waitingForBody=!session.areaReady;
+      }
       view.tracks=data.tracks;
       if(lab.trails&&!(head&&area())){
         const next=new Map();
@@ -674,6 +780,10 @@ async function scan(now){
       changed(prev,s);
     }else{
       view.tracks=detections;
+      if(area()){
+        // A preview is one observation. Never seed a formal peak or average from it.
+        set('count',String(detections.filter(inZone).length));
+      }
       if(source==='camera'&&!area())set('seen','当前画面识别到 '+detections.length+' 人');
     }
     view.draw();
@@ -687,7 +797,10 @@ async function scan(now){
     }
   }catch(e){
     if(check===revision){console.warn(e);lost('本机识别中断，请重试或切换模型')}
-  }finally{busy=false}
+  }finally{
+    busy=false;
+    if(frame)settleCapture(frame);
+  }
 }
 configure();
 requestAnimationFrame(scan);

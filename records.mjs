@@ -1,3 +1,5 @@
+import {validDuration,hasObservation,normalizeResult,volume} from './intervals.mjs';
+
 const storageKey = 'flowcount.records.v1';
 
 export function createStore(storage) {
@@ -42,9 +44,9 @@ export function createStore(storage) {
   return {
     list() {
       refresh();
-      return [...records.values()].sort((a, b) => b.started - a.started).map(r => ({ ...r }));
+      return [...records.values()].sort((a, b) => b.started - a.started).map(r => normalizeResult({ ...r }));
     },
-    add(record) { return change(record.id, { ...record }); },
+    add(record) { return change(record.id, normalizeResult({ ...record })); },
     remove(id) { return change(id, null); }
   };
 }
@@ -66,8 +68,18 @@ export function dateLabel(timestampMs) {
 }
 
 export function summary(record) {
+  if (!hasObservation(record)) return '未识别';
   return record.mode === 'area' ? `峰值 ${record.peak} 人` : `共 ${record.total} 人次`;
 }
+
+export function resultStatus(r) {
+  if(!hasObservation(r))return '未识别';
+  if(r.incomplete)return '部分缺失';
+  if(r.source!=='manual'&&r.frames==null)return '旧记录，帧数未知';
+  return '有效';
+}
+
+export const cameraLabel=r=>r.source!=='camera'?'':r.facing==='environment'?'后置':r.facing==='user'?'前置':'';
 
 const sources = { camera: '摄像头', file: '导入视频', manual: '手动计数' };
 const directions = { both: '双向', in: '仅进入', out: '仅离开' };
@@ -80,17 +92,20 @@ function cell(value) {
 }
 
 export function comparison(r){
-  if(r.truth==null)return '';
-  const diff=Math.abs((r.mode==='line'?r.total:r.peak)-r.truth);
+  if(r.truth==null||!hasObservation(r))return '';
+  const diff=Math.abs(volume(r)-r.truth);
   return r.truth===0?(diff?'基准为零，差 '+diff:'无差异'):(100*diff/r.truth).toFixed(1)+'%';
 }
 export function csv(records) {
   const rows = [[
     '开始时间', '采样点位', '来源', '计数方式', '计数方向', '计时方式', '设定时长(秒)',
     '实际时长(秒)', '过线人次', '进入人次', '离开人次', '区域累计轨迹数', '结束时人数',
-    '峰值人数', '平均人数', '结束原因','灵敏度','平均处理帧率','平均推理耗时(ms)','范围坐标','人工基准(过线或峰值)','绝对误差','相对误差','识别模型','连续采样组','轮次','是否满时长','识别帧数','识别模式','选择依据','过线规则'
+    '峰值人数', '平均人数', '结束原因','灵敏度','平均处理帧率','平均推理耗时(ms)','范围坐标','人工基准(过线或峰值)','绝对误差','相对误差','识别模型','连续采样组','轮次','是否满时长','识别帧数','识别模式','选择依据','过线规则',
+    '数据状态','有效时长(秒)','摄像头朝向','画面宽高比','模型标识'
   ]];
-  for (const r of records) {
+  for (const row of records) {
+    const r=normalizeResult({...row});
+    const valid=hasObservation(r);
     const line = r.mode === 'line';
     const down = r.timer === 'down';
     rows.push([
@@ -98,9 +113,10 @@ export function csv(records) {
       line ? directions[r.direction] : '', down ? '倒计时' : '正计时', down ? r.target : '',
       r.seconds, line ? r.total : '', line ? r.forward : '', line ? r.backward : '',
       line ? '' : r.total, line ? '' : r.current, line ? '' : r.peak, line ? '' : r.average, r.reason,
-      r.sensitivity,r.fps,r.ms,r.zone,r.truth,r.truth==null?'':Math.abs((line?r.total:r.peak)-r.truth),comparison(r),r.source==='manual'?'':r.head?(line?'人头':'人头四分区'):'全身',r.batch,r.round,down?(r.seconds>=r.target?'是':'否'):'',r.frames,
+      r.sensitivity,r.fps,r.ms,r.zone,r.truth,r.truth==null||!valid?'':Math.abs(volume(r)-r.truth),comparison(r),r.source==='manual'?'':r.head?(line?'人头':'人头四分区'):'全身',r.batch,r.round,down?(r.seconds>=r.target?'是':'否'):'',r.frames,
       r.selection==='auto'?'自动':r.selection?'指定模型':'',r.selection==='auto'?r.modelReason:'',
-      r.gate==='band-v1'?'双边界确认':line&&r.source!=='manual'?'单线':''
+      r.gate==='band-v1'?'双边界确认':line&&r.source!=='manual'?'单线':'',
+      resultStatus(r),validDuration(r),cameraLabel(r),r.aspectRatio,r.modelHash
     ]);
   }
   return '\uFEFF' + rows.map(row => row.map(cell).join(',')).join('\r\n') + '\r\n';

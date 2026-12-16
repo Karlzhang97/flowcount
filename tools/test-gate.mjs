@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {PeopleTracker,gateBand} from '../tracker.mjs';
+import {PeopleTracker,gateBand,fitGate} from '../tracker.mjs';
 
 const gate=(y=.5)=>({mode:'line',a:{x:.05,y},b:{x:.95,y}});
 const point=(x,y)=>({x,y});
@@ -74,6 +74,36 @@ assert(Math.abs(gateBand(gate()).positive.a.y-.55)<1e-8);
 assert(Math.abs(gateBand(gate()).negative.a.y-.45)<1e-8);
 assert.equal(gateBand({a:point(.1,.1),b:point(.1,.1)}),null);
 check('edge gate',run(path(.84,.96).map(y=>[head(y)]),gate(.92)),1,0);
+
+// Guard the two confirmations along the normal, without shrinking the
+// usable length of a full-width horizontal or full-height vertical gate.
+for(const y of [.08,.48,.5,.75,.92]){
+  const original=gate(y);
+  assert.equal(fitGate(original),original);
+}
+const horizontal=fitGate({a:point(1,1),b:point(0,1)});
+assert.deepEqual(horizontal,{a:point(1,.92),b:point(0,.92)});
+const vertical=fitGate({a:point(0,0),b:point(0,1)});
+assert.deepEqual(vertical,{a:point(.08,0),b:point(.08,1)});
+check('corrected bottom, reversed',run(path(.81,.96).map(y=>[head(y)]),{...horizontal,mode:'line'}),0,1);
+check('corrected left, both ways',run(path(.16,.04,.16).map(x=>[head(.5,x)]),{...vertical,mode:'line'}),1,1);
+let geometry=0;
+const coords=[0,.01,.08,.23,.5,.75,.92,.99,1];
+const points=coords.flatMap(x=>coords.map(y=>point(x,y)));
+for(const a of points)for(const b of points){
+  if(a===b)continue;
+  const raw={a,b},fixed=fitGate(raw),reverse=fitGate({a:b,b:a});
+  const prev=gateBand(raw),band=gateBand(fixed);
+  assert.equal(fitGate(fixed),fixed);
+  assert.deepEqual(reverse,{a:fixed.b,b:fixed.a});
+  assert(Math.hypot(prev.nx-band.nx,prev.ny-band.ny)<1e-12);
+  for(const p of [fixed.a,fixed.b]){
+    assert(Math.min(p.x,1-p.x)+1e-10>=2*band.halfWidth*Math.abs(band.nx));
+    assert(Math.min(p.y,1-p.y)+1e-10>=2*band.halfWidth*Math.abs(band.ny));
+  }
+  geometry++;
+}
+console.log('PASS',geometry,'gate placements, direction and re-arm margins');
 
 // A split before, between, or after confirmation frames must not duplicate or drop an event.
 const multi=path(.36,.585,.415,.585,.415,.585,.68,.35);

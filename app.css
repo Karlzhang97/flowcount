@@ -364,6 +364,7 @@ dialog dl{margin:18px 0}
   .group p{line-height:1.4}
 }
 @media(max-width:370px){
+  .glassActions{top:3px}
   h1{font-size:1rem;gap:6px}
   #history span,.hint .ico,.meter .ico{display:none}
   #history{width:36px}
