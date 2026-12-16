@@ -38,12 +38,13 @@ function background() {
   return {run,close:()=>fail(Error('Worker closed'))};
 }
 
-export async function prepare() {
+export async function prepare(signal) {
   if (globalThis.OffscreenCanvas && globalThis.createImageBitmap && globalThis.Worker) {
     let worker;
     try {
       worker = background();
-      await worker.run();
+      signal?.addEventListener('abort',worker.close,{once:true});
+      try{await worker.run()}finally{signal?.removeEventListener('abort',worker.close)}
       let fallback,disposed=false;
       const detect=async video => {
         if (!fallback) {
@@ -58,7 +59,7 @@ export async function prepare() {
         return fallback(video);
       };
       detect.dispose=()=>{disposed=true;worker.close();fallback?.dispose?.()};return detect;
-    } catch(e) { worker?.close(); console.warn('Using local fallback',e); }
+    } catch(e) { worker?.close(); if(signal?.aborted)throw e; console.warn('Using local fallback',e); }
   }
   return createEngine();
 }

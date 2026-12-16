@@ -61,7 +61,7 @@
         </div>
       </div>
       <div class="panel precheck" id="precheck" hidden>
-        <div><h3 id="seen">正在识别画面…</h3><p>可核对进出方向，试数不存档</p></div>
+        <div><h3 id="seen">正在识别画面…</h3><p>完整穿过绿带才计数</p></div>
         <button id="tryCount"><i data-i="Timer"></i>试数 30 秒</button>
       </div>
       <div class="panel meters">
@@ -82,10 +82,14 @@
           </div>
         </section>
         <section class="group" id="profileGroup">
-          <h3 id="profileTitle">识别目标</h3>
+          <h3 id="profileTitle">识别模式</h3>
           <div class="seg" id="profile" role="group" aria-labelledby="profileTitle">
-            <button value="body" aria-pressed="true">常规 · 全身</button><button value="head" aria-pressed="false">密集 · 人头</button>
+            <button value="auto" aria-pressed="true">自动</button><button value="body" aria-pressed="false">全身</button><button value="head" aria-pressed="false">人头</button>
           </div><p id="modelTip"></p>
+          <div id="decision" hidden>
+            <div role="status"><strong id="decisionTitle"></strong><p id="decisionWhy"></p></div>
+            <button id="rescan" type="button">重新判断</button>
+          </div>
         </section>
         <section class="group" id="directions">
           <h3 id="dirTitle">计数方向</h3>

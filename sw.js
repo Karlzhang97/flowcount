@@ -1,7 +1,7 @@
 // Bump the cache version for every release. Keep the previous version until activation.
-const prefix='flowcount-app-'+self.registration.scope+'-';const nameV=prefix+'v4-pack-2';
+const prefix='flowcount-app-'+self.registration.scope+'-';const nameV=prefix+'v5-auto-1';
 const entries=["asset-index.mjs","downloads.mjs","heads.mjs","head-worker.mjs","vision/head.onnx","ort/ort.mjs","ort/ort-wasm-simd-threaded.mjs","ort/ort-wasm-simd-threaded.wasm",'./','app.css','app.mjs','offline.mjs','icons.mjs','dialogs.mjs','view.mjs',
-  'intervals.mjs','tracker.mjs','records.mjs','detector.mjs','inference.js','logo.svg','hall.webp',
+  'intervals.mjs','chooser.mjs','selection.mjs','tracker.mjs','records.mjs','detector.mjs','inference.js','logo.svg','hall.webp',
   'icon.png','icon192.png','manifest.webmanifest','vision/vision_bundle.mjs',
   'vision/vision_wasm_internal.js','vision/vision_wasm_internal.wasm','vision/efficientdet.tflite'];
 const hashes={"vision/head.onnx":"8dffb3ac35dbad63bb6eabb574baab29b46ab2af7c526d4583d15975fe39cee7","ort/ort-wasm-simd-threaded.wasm":"be0e129949062ad50290ef94683fac8be5bb6156f709e030b7a5f1661a2f6c17",

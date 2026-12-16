@@ -1,3 +1,4 @@
+import {warnBelowFps} from './selection.mjs';
 import {partial,comparable,volume,totals} from './intervals.mjs';
 import {icon} from './icons.mjs';
 import {comparison} from './records.mjs';
@@ -48,7 +49,7 @@ function download(rows){
 }
 
 export function method(r){
-  return (r.mode==='line'?directions[r.direction]+'过线':'区域人数')+' · '+(r.source==='manual'?'手动':r.head?'人头':'全身');
+  return (r.mode==='line'?directions[r.direction]+'过线':'区域人数')+' · '+(r.source==='manual'?'手动':(r.selection==='auto'?'自动选用':'')+(r.head?'人头':'全身'));
 }
 const point=r=>escape(r.place||'未命名点位');
 const lengthLabel=s=>s>0&&s<1?'不足 1 秒':formatTime(s);
@@ -94,11 +95,13 @@ export function report(r,fromHistory=false,saved=true,rows,again,parent){
   const line=r.mode==='line';
   const metric=line?r.total+' 人次':r.peak+' 人';
   const pairs=[['开始时间',dateLabel(r.started)],['采样来源',sources[r.source]],['计数方式',method(r)],['结束原因',r.reason]];
+  if(r.gate==='band-v1')pairs.push(['防徘徊','双边界确认']);
+  if(r.selection==='auto'&&r.modelReason)pairs.push(['自动选择依据',r.modelReason]);
   if(r.sensitivity)pairs.push(['灵敏度',r.sensitivity],['平均处理速度',r.fps+' 帧/秒 · '+r.ms+' ms/帧']);
   const values=line?[['进入',r.direction==='out'?'—':r.forward],['离开',r.direction==='in'?'—':r.backward]]:[['结束时',r.current],['平均',r.average]];
   const detailsText=values.map(([k,v])=>'<div>'+k+'<b>'+v+'</b></div>').join('');
   const canReuse=fromHistory&&document.body.dataset.phase==='idle'&&!parent;
-  const low=r.source==='camera'&&line&&r.fps<3&&r.frames>0;
+  const low=r.source==='camera'&&line&&r.fps<warnBelowFps(r.head)&&r.frames>0;
   show(parent?'第 '+r.round+' 轮':fromHistory?'采样详情':'采样完成',
     resultCard(line?'累计过线':'区域人数峰值',escape(metric),point(r)+' · '+lengthLabel(r.seconds)+(partial(r)?' · 未满时长':''))+
     '<div class="summaryStats">'+detailsText+'</div>'+comparisonText(r)+
@@ -165,9 +168,11 @@ $('help').onclick=()=>show('使用帮助',
   '<h3>先试数 30 秒</h3><p>过线模式打开摄像头后，点「试数 30 秒」。按设定方向，每通过一人点一次 +1，对照自动结果。试数不会进入正式采样记录。</p>'+
   '<h3>连续采样</h3><p>如需每 5 分钟留一条记录，选 5 分钟并打开「连续采样」。历史详情可套用点位、计数范围和时长。请确认手机方向和机位与上次一致。</p>'+
 
-  '<h3>密集场景</h3><p>打开相机前选「密集 · 人头」。尽量架高手机斜向下拍，让头部在画面中清晰可见。过线时以头部中心为准，区域模式将同一帧分四块识别，较慢。超过 30 个目标时改用圆点标记。完全被挡住的人无法观测。</p><h3>在门口数人流</h3><p>固定手机，稍微朝下拍，确保看得见行人的脚。打开摄像头后横跨通道划线，线两侧都要留出空间。按画面箭头核对进出方向，再点「开始采样」。</p>'+
-  '<h3>在展位数人数</h3><p>切换到「区域计数」，拖动四角改变范围，拖动框内可移动。常规模式按脚点、密集模式按头部中心判断是否在场，结束后查看峰值、平均和结束时人数。</p>'+
-  '<h3>计数口径与误差</h3><p>同一人往返过线算两人次。人群拥挤、遮挡、反光、逆光或手机晃动都会影响识别。先人工核对一小段，拥挤时可改用手动计数。</p>'+
+  '<h3>自动选模型</h3><p>先把手机固定好，对准通道。两套模型就绪后，预览会用同一批画面对比全身与人头。画面没人、换了机位或人流变化时，点「重新判断」。也可以直接选全身或人头。开始采样后模型保持不变。</p>'+
+  '<h3>在门口数人流</h3><p>横跨通道划线，看清两侧。全身模式让脚点穿过绿带，人头模式让头部中心穿过绿带。切换后请核对线位和进出箭头。</p>'+
+  '<h3>防止徘徊重复计数</h3><p>从绿带一侧完整穿到另一侧才计数。在带内来回走、踩线后退回都不计。穿过后需走开一段距离，才会再次计数。连续采样换轮时沿用同一条轨迹。</p>'+
+  '<h3>在展位数人数</h3><p>切换到「区域计数」，拖动四角改变范围，拖动框内可移动。全身模式按脚点、人头模式按头部中心判断是否在场，结束后查看峰值、平均和结束时人数。</p>'+
+  '<h3>计数口径与误差</h3><p>同一人离开后完整返回算两人次。遮挡过久可能丢失轨迹。人群拥挤、遮挡、反光、逆光或手机晃动都会影响识别。先人工核对一小段，拥挤时可改用手动计数。</p>'+
   '<h3>定时与记录</h3><p>倒计时到点自动结束，点时长中的「更多」可选正计时或自定义倒计时。开启连续采样后，每轮自动保存，直到手动结束或视频播完。暂停时间不计入采样。保持页面在前台，切换应用时会暂停。完成后可沿用设置再次采样，或在采样记录中导出 CSV。</p>'+
   '<h3>离线使用</h3><p>首次使用请联网等待「离线就绪」，从桌面图标重新打开并断网试测。切到后台时采样自动暂停。</p>'+
   '<h3>数据保存</h3><p>画面在本机处理，不录制现场视频。采样记录保存在本机，清除数据或卸载前请先导出 CSV。</p>');

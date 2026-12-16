@@ -27,7 +27,7 @@ function zoneKey(zone){
 }
 export function comparable(r,other){
   return !!r.place && r.place===other.place && r.mode===other.mode &&
-    (r.mode==='area'||r.direction===other.direction) &&
+    (r.mode==='area'||(r.direction===other.direction&&r.gate===other.gate)) &&
     r.source===other.source && !!r.head===!!other.head &&
     r.started>other.started && !partial(r) && !partial(other) &&
     r.frames!==0 && other.frames!==0 && r.seconds===other.seconds &&

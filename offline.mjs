@@ -6,7 +6,7 @@ const button=$('offline');
 const sw=navigator.serviceWorker;
 const standalone=()=>navigator.standalone||matchMedia('(display-mode: standalone)').matches;
 let promptInstall,checking,updateReady=false,shellReady=false,early=false,selected='body';
-try{if(localStorage.getItem('flow.head')==='yes')selected='head'}catch{}
+try{if(localStorage.getItem('flow.profile')==='head')selected='head'}catch{}
 prefer(selected);
 const labels={loading:'准备离线',ready:'离线就绪',error:'离线未就绪'};
 const title=profile=>profile==='head'?'密集 · 人头':'常规 · 全身';
@@ -114,6 +114,10 @@ function check(repair=false){
 export function preferProfile(head){
   selected=head?'head':'body';prefer(selected);
   if(shellReady)display();
+}
+export async function availableProfiles(){
+  if(checking)await checking;
+  return shellReady?['body','head'].filter(p=>status(p).ready):[];
 }
 export async function prepareProfile(head,show){
   const profile=head?'head':'body';

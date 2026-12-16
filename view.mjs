@@ -1,10 +1,11 @@
+import {gateBand} from './tracker.mjs';
 const $ = id => document.getElementById(id);
 const canvas=$('overlay'),frame=$('frame'),screen=$('screen'),ctx=canvas.getContext('2d');
 const stillBoxes = [
  [181,410,173,547],[372,167,149,345],[600,237,147,378],[860,305,211,541],[1311,280,175,495]
 ].map(([x,y,w,h])=>({x:x/1586,y:y/992,w:w/1586,h:h/992}));
 const sampleHeads=[[1359,285,59,68],[232,415,75,81],[979,135,31,33],[427,172,39,54],[930,313,74,76],[655,241,46,56],[1101,119,25,31],[607,80,22,26],[1174,56,22,22],[848,62,23,29],[978,49,20,22],[877,21,18,19],[749,120,18,20],[86,89,18,20]].map(([x,y,w,h])=>({x:x/1586,y:y/992,w:w/1586,h:h/992}));
-const defaults=mode=>mode==='line'?{a:{x:.085,y:.605},b:{x:.915,y:.605}}:{a:{x:.14,y:.29},b:{x:.86,y:.85}};
+const defaults=(mode,head=false)=>mode==='line'?{a:{x:.085,y:head ? .48 : .75},b:{x:.915,y:head ? .48 : .75}}:{a:{x:.14,y:.29},b:{x:.86,y:.85}};
 const clamp=(n,min=0,max=1)=>Math.max(min,Math.min(max,n));
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
 const inside=(p,{a,b})=> (p.x-a.x)*(p.x-b.x)<=0 && (p.y-a.y)*(p.y-b.y)<=0;
@@ -29,7 +30,16 @@ export class View {
   }
   get zone(){return this.points[this.mode];}
   get config(){return {mode:this.mode,...this.zone};}
-  reset(){this.points[this.mode]=defaults(this.mode);this.draw()}
+  suggestLine(head){
+    if(this.customLine)return;
+    const previous=this.points.line,line=defaults('line',head);
+    this.points.line=previous.a.x>previous.b.x?{a:line.b,b:line.a}:line;
+  }
+  reset(){
+    if(this.mode==='line')this.customLine=false;
+    this.points[this.mode]=defaults(this.mode,this.head);
+    this.draw();
+  }
   reverse(){const {a,b}=this.zone;this.points.line={a:b,b:a};this.draw()}
   resize(){
     const video=$('video');
@@ -84,7 +94,7 @@ export class View {
     const {a,b}=this.points[d.mode];
     if(cancel||!this.editable||dist(this.px(a),this.px(b))<36||(d.mode==='area'&&(Math.abs(a.x-b.x)*this.w<28||Math.abs(a.y-b.y)*this.h<28))){
       this.points[d.mode]={a:d.a,b:d.b};
-    }
+    }else if(d.mode==='line'&&(dist(a,d.a)+dist(b,d.b))>.001)this.customLine=true;
     this.draw();
     this.onEdit();
   }
@@ -95,6 +105,22 @@ export class View {
     ctx.clearRect(0,0,w,h);
     const a=this.px(this.zone.a),b=this.px(this.zone.b);
     const line=this.mode==='line';
+    const band=line?gateBand(this.zone):null;
+    let gap=0;
+    if(band){
+      const [p,q,r,s]=[band.negative.a,band.negative.b,band.positive.b,band.positive.a].map(v=>this.px(v));
+      gap=Math.abs((p.x-a.x)*(b.y-a.y)-(p.y-a.y)*(b.x-a.x))/dist(a,b);
+      ctx.save();
+      ctx.fillStyle='rgba(30,244,179,.19)';
+      ctx.beginPath();ctx.moveTo(p.x,p.y);
+      for(const pt of [q,r,s])ctx.lineTo(pt.x,pt.y);
+      ctx.closePath();ctx.fill();
+      ctx.shadowColor='#082519aa';ctx.shadowBlur=3;
+      ctx.lineWidth=small?1.35:2;ctx.setLineDash(small?[5,4]:[8,5]);
+      ctx.strokeStyle='#83ffdc';
+      ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(q.x,q.y);
+      ctx.moveTo(s.x,s.y);ctx.lineTo(r.x,r.y);ctx.stroke();ctx.restore();
+    }
     const handles=line?[a,b]:rectCorners({a,b});
     if(!line){
       ctx.fillStyle='rgba(1,12,31,.36)';
@@ -150,7 +176,7 @@ export class View {
       const angle=Math.atan2(b.y-a.y,b.x-a.x);
       for(const side of [1,-1]){
         if(this.direction===(side===1?'out':'in')) continue;
-        const radius=small?19:26, x=(a.x+b.x)/2-Math.sin(angle)*side*radius, y=(a.y+b.y)/2+Math.cos(angle)*side*radius;
+        const radius=gap+(small?15:20), x=(a.x+b.x)/2-Math.sin(angle)*side*radius, y=(a.y+b.y)/2+Math.cos(angle)*side*radius;
         if(y<12||y>h-12||x<24||x>w-24)continue;
         ctx.save();ctx.translate(x,y);ctx.scale(small?.83:1,small?.83:1);
         ctx.fillStyle='#0a192de0';ctx.beginPath();

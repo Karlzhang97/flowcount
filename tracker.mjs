@@ -4,6 +4,34 @@ const RETAIN_MS = 1500;
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const foot = box => ({ x: box.x + box.w / 2, y: box.y + (box.head ? .5 : .94) * box.h });
 
+// The overlay and the tracker use exactly the same boundaries. Keep room for a
+// return trip when someone draws a line near the edge of the camera image.
+export function gateBand({ a, b }) {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const length = Math.hypot(dx, dy);
+  if (!length) return null;
+  const nx = -dy / length, ny = dx / length;
+  const cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
+  const margin = Math.min(nx ? Math.min(cx, 1 - cx) / Math.abs(nx) : Infinity,
+                          ny ? Math.min(cy, 1 - cy) / Math.abs(ny) : Infinity);
+  const halfWidth = clamp(margin / 4, .012, .05);
+  const offset = (p, d) => ({x:p.x + d * nx, y:p.y + d * ny});
+  const edge = d => ({a:offset(a, d), b:offset(b, d)});
+  return {negative:edge(-halfWidth), positive:edge(halfWidth), halfWidth, nx, ny, length};
+}
+
+// A sampled step may jump across the whole band. Clip it to the two boundary
+// planes before checking both ends against the finite length of the gate.
+function staysInsideGate(gate, from, to) {
+  const { halfWidth: w, length } = gate;
+  const low = Math.min(from.d, to.d), high = Math.max(from.d, to.d);
+  if (high < -w || low > w) return true;
+  const inside = u => u >= -1e-8 && u <= length + 1e-8;
+  if (from.d === to.d) return inside(from.u) && inside(to.u);
+  const along = d => from.u + (to.u - from.u) * (d - from.d) / (to.d - from.d);
+  return inside(along(Math.max(low, -w))) && inside(along(Math.min(high, w)));
+}
+
 function overlap(a, b) {
   const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
   const h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
@@ -129,6 +157,7 @@ export class PeopleTracker {
     this.mode = mode;
     this.a = { ...a };
     this.b = { ...b };
+    this.gate = mode === 'line' ? gateBand(this) : null;
     this.nextId = 1;
     this.forward = this.backward = this.total = this.peak = 0;
     this.clearTracks();
@@ -161,49 +190,46 @@ export class PeopleTracker {
     }
   }
 
-  checkLine(t, previous) {
-    const { a, b } = this;
-    const dx = b.x - a.x, dy = b.y - a.y;
-    const length = Math.hypot(dx, dy);
-    if (!length) return;
-    const p = t.point;
-    const distance = ((p.y - a.y) * dx - (p.x - a.x) * dy) / length;
-    // Test the actual crossing point against the finite gate. A chord between
-    // distant samples on opposite sides of the deadband can cut a corner.
-    if (t.side && t.side * t.distance > 0 && t.side * distance <= 0) {
-      const f = t.distance / (t.distance - distance);
-      const x = previous.x + (p.x - previous.x) * f;
-      const y = previous.y + (p.y - previous.y) * f;
-      const along = ((x - a.x) * dx + (y - a.y) * dy) / (length * length);
-      t.crossed = along >= -1e-8 && along <= 1 + 1e-8;
-    }
-    t.distance = distance;
-    const band = clamp((Math.abs(dx) * t.box.h * 0.055 + Math.abs(dy) * t.box.w * 0.1) / length, 0.014, 0.038);
-    if (Math.abs(distance) < band) {
-      t.since = null;
+  checkLine(t) {
+    if (!this.gate) return;
+    const { nx, ny, halfWidth } = this.gate;
+    const x = t.point.x - this.a.x, y = t.point.y - this.a.y;
+    const prev = t.gatePoint;
+    const here = t.gatePoint = { d:x * nx + y * ny, u:x * ny - y * nx };
+    const distance = Math.abs(here.d);
+    const side = distance + 1e-8 >= halfWidth ? Math.sign(here.d) : 0;
+    const clear = distance + 1e-8 >= 2 * halfWidth;
+
+    // After a passage the same track must leave the vicinity before another
+    // passage can count. Neighbouring tracks have independent locks.
+    if (t.locked) {
+      if (clear) { t.locked = false; t.side = side; }
       return;
     }
-    const separated = Math.abs(distance) >= 2.2 * band;
-    const side = Math.sign(distance);
-    if (side !== t.side) {
-      // A track born on the line needs evidence beyond normal detector jitter.
-      // A brief jump in estimated shoe position must not create an instant U-turn.
-      const cooled = this.now - (t.passage ?? -Infinity) >= 280;
-      if (t.side && t.crossed && cooled && (t.armed || (!t.counted && separated))) {
-        if (side > 0) this.forward++;
-        else this.backward++;
-        this.total++;
-        t.passage = this.now;
-        t.counted = true;
-        t.armed = false;
-      }
+    // If we pick up a new track inside the gate it might be someone who was
+    // just occluded while loitering. Wait for a clear side before arming.
+    if (!prev || !staysInsideGate(this.gate, prev, here)) {
       t.side = side;
-      t.since = this.now;
+      t.locked = !side;
+      t.pending = false;
+      return;
     }
-    t.crossed = false;
-    // A real turnaround may be fast. Re-arm on clear separation or a stable dwell.
-    t.since ??= this.now;
-    if (separated || this.now - t.since >= 420) t.armed = true;
+    if (!side || side === t.side) {
+      t.pending = false;
+      return;
+    }
+    // Confirm the far boundary on a second observation or immediately if
+    // already well clear. A single noisy frame just across it is insufficient.
+    const confirmed = clear || t.pending;
+    t.pending = true;
+    if (!confirmed || this.now - (t.passage ?? -Infinity) < 280) return;
+    if (side > 0) this.forward++;
+    else this.backward++;
+    this.total++;
+    t.passage = this.now;
+    t.side = side;
+    t.pending = false;
+    t.locked = !clear;
   }
 
   // Call once per detector result, including empty results. Never use render
@@ -218,13 +244,12 @@ export class PeopleTracker {
     boxes.forEach((box, i) => {
       let t = matches[i];
       if (!t) {
-        t = { id: this.nextId++, hits: 0, vx: 0, vy: 0, side: 0, armed: false, inside: false };
+        t = { id: this.nextId++, hits: 0, vx: 0, vy: 0, side: 0, inside: false };
         this.tracks.push(t);
       }
-      const previous = t.point;
       observe(t, box, this.now);
       if (this.mode === 'area') this.checkArea(t);
-      else this.checkLine(t, previous);
+      else this.checkLine(t);
     });
     const tracks = this.tracks
       .filter(t => t.hits >= 2 && this.now - t.seen <= VISIBLE_MS)

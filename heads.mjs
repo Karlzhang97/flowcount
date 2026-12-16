@@ -1,5 +1,5 @@
 // Keep the 640x640 model on a separate thread. Only local RGBA frames are transferred.
-export async function prepareHeads(){
+export async function prepareHeads(signal){
   window.engineProgress('准备人头模型…');
   const worker=new Worker(new URL('./head-worker.mjs',import.meta.url),{type:'module'});
   let pending;
@@ -22,9 +22,11 @@ export async function prepareHeads(){
       worker.postMessage(pixels,pixels?[pixels.buffer]:[]);
     });
   }
+  const stop=()=>fail();
+  signal?.addEventListener('abort',stop,{once:true});
   try{await run(null)}catch{
     throw Object.assign(Error(),{userMessage:'人头模型启动失败，请检查离线准备状态，更新浏览器或切换全身模式。'});
-  }
+  }finally{signal?.removeEventListener('abort',stop)}
 
   const frame=document.createElement('canvas'),tile=document.createElement('canvas');
   tile.width=tile.height=640;
